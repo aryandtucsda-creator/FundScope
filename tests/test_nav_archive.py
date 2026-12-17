@@ -147,3 +147,32 @@ def test_sqlite_connection_is_closed(tmp_path, tiny_db, monkeypatch):
     out.mkdir()
     na.sqlite_to_parquet(tiny_db, out)
     assert opened and Tracked.closed
+
+
+def test_remove_file_retries_a_locked_file(tmp_path, monkeypatch):
+    target = tmp_path / "funds.db"
+    target.write_bytes(b"x")
+    calls = {"n": 0}
+    real_unlink = type(target).unlink
+
+    def flaky_unlink(self, missing_ok=False):
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise PermissionError("[WinError 32] in use")
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(type(target), "unlink", flaky_unlink)
+    assert na.remove_file(target, wait=0) is True
+    assert calls["n"] == 3 and not target.exists()
+
+
+def test_remove_file_gives_up_with_a_warning(tmp_path, monkeypatch, caplog):
+    target = tmp_path / "funds.db"
+    target.write_bytes(b"x")
+
+    def locked(self, missing_ok=False):
+        raise PermissionError("[WinError 32] in use")
+
+    monkeypatch.setattr(type(target), "unlink", locked)
+    assert na.remove_file(target, attempts=2, wait=0) is False
+    assert "still locked" in caplog.text

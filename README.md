@@ -24,7 +24,7 @@ pytest -q
 
 | Command | What it does |
 |---|---|
-| `fundscope ingest` | download raw data into `data/raw` |
+| `fundscope ingest` | download raw data into `data/raw` and build scheme metadata in `data/interim` (`--only nav\|amfi\|ter\|meta` runs one step) |
 | `fundscope build` | build the DuckDB warehouse with dbt |
 | `fundscope export` | write the files the website reads |
 | `fundscope all` | all three in order (what the nightly job runs) |
@@ -32,6 +32,6 @@ pytest -q
 Raw data and the warehouse live in `data/` (never committed). To keep them elsewhere, set `FUNDSCOPE_DATA_DIR`.
 
 ## Data
-historical-mf-data by captn3m0 (MIT), AMFI, mfapi.in.
+historical-mf-data and india-mutual-fund-ter-tracker by captn3m0 (both MIT), built from AMFI's public reports; mfapi.in. The TER step needs `git` on PATH.
 
 *Analysis, not investment advice.* Code under the MIT licence.

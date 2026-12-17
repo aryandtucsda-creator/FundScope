@@ -19,7 +19,14 @@ DATA_DIR_ENV = "FUNDSCOPE_DATA_DIR"
 NAV_ARCHIVE_URL = (
     "https://github.com/captn3m0/historical-mf-data/releases/latest/download/funds.db.zst"  # P2
 )
-AMFI_NAV_ALL_URL = "https://www.amfiindia.com/spages/NAVAll.txt"  # P3
+# P3: the same repo's data/ folder keeps AMFI's raw daily reports, with category headers
+NAV_ARCHIVE_TREE_URL = (
+    "https://api.github.com/repos/captn3m0/historical-mf-data/git/trees/main?recursive=1"
+)
+NAV_ARCHIVE_DATA_URL = "https://raw.githubusercontent.com/captn3m0/historical-mf-data/main"
+# P3: hourly git-scraped copy of AMFI's TER page (history from April 2023)
+TER_TRACKER_GIT_URL = "https://github.com/captn3m0/india-mutual-fund-ter-tracker.git"
+AMFI_NAV_ALL_URL = "https://www.amfiindia.com/spages/NAVAll.txt"  # not needed: see DECISIONS
 MFAPI_BASE_URL = "https://api.mfapi.in/mf"  # fallback / daily top-up
 
 
@@ -34,6 +41,11 @@ class Settings:
     def raw_dir(self) -> Path:
         """Downloaded files, stored as Parquet (git-ignored)."""
         return self.data_dir / "raw"
+
+    @property
+    def interim_dir(self) -> Path:
+        """Derived from raw by Python steps (e.g. parsed scheme metadata); dbt reads it too."""
+        return self.data_dir / "interim"
 
     @property
     def warehouse_dir(self) -> Path:
@@ -55,7 +67,7 @@ class Settings:
         return self.project_root / "site" / "data"
 
     def ensure_dirs(self) -> None:
-        for path in (self.raw_dir, self.warehouse_dir, self.export_dir):
+        for path in (self.raw_dir, self.interim_dir, self.warehouse_dir, self.export_dir):
             path.mkdir(parents=True, exist_ok=True)
 
 

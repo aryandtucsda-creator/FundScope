@@ -44,9 +44,9 @@ flowchart LR
 | Source | Format | Status |
 |---|---|---|
 | github.com/captn3m0/historical-mf-data — release `funds.db.zst` | SQLite (zstd-compressed, ~383 MB download), tables `schemes`, `nav`, `securities`; daily releases; MIT licence | **Verified 17 Dec 2026** |
-| Same repo, `data/` folder | Raw AMFI daily exports, unchanged (include category headers) | Verify in P3 — key to historical categories |
-| AMFI `NAVAll.txt` | Current scheme master: AMC, category, scheme name | Verify in P3 (laptop or Actions only) |
-| AMFI TER data | Expense ratios per scheme | Verify in P3 |
+| Same repo, `data/` folder | Raw AMFI daily exports, unchanged: category headings, AMC lines, and (from Aug 2025) Plan/Option columns | **Verified 17 Dec 2026** — names and categories are last known, not point-in-time (DATA_PROFILE.md) |
+| AMFI `NAVAll.txt` | Current scheme master | **Dropped** — the daily reports above hold the same fields plus closed schemes |
+| github.com/captn3m0/india-mutual-fund-ter-tracker | AMFI's TER page, git-scraped hourly since Apr 2023; MIT | **Verified 17 Dec 2026** — per fund, not per scheme code |
 | AMFI monthly category flows and scheme-wise AUM | Excel/HTML reports | Verify in P9 |
 | mfapi.in | JSON NAV per scheme | Fallback / daily top-up |
 
@@ -64,18 +64,20 @@ FundScope/
 ├── src/fundscope/           Python package
 │   ├── cli.py               one command line: fundscope ingest | build | export | all
 │   ├── config.py            paths and settings (data folder can live anywhere)
-│   ├── ingest/              nav_archive.py, amfi_master.py, ter.py, flows.py
+│   ├── ingest/              nav_archive.py, amfi_daily.py, ter.py, flows.py
+│   ├── metadata/            parse.py (plan/option from names), build.py (scheme_meta)
 │   ├── metrics/             returns.py, xirr.py, risk.py, stats.py
 │   └── export/              site_data.py
 ├── transform/               dbt project
 │   ├── models/staging/      stg_nav, stg_schemes, stg_securities, stg_ter, stg_flows
-│   ├── models/intermediate/ int_scheme_parsed, int_twin_pairs, int_benchmark_map
+│   ├── seeds/               category_map.csv (AMFI label → canonical category)
+│   ├── models/intermediate/ int_twin_pairs, int_benchmark_map, int_ter_matched
 │   ├── models/marts/        dims, facts, findings
 │   └── tests/               custom data tests
 ├── analysis/                notebooks, one per finding
 ├── site/                    dashboard source
 ├── tests/                   pytest for Python code
-├── data/                    git-ignored: raw/, warehouse/
+├── data/                    git-ignored: raw/, interim/, warehouse/
 ├── .github/workflows/       nightly.yml
 ├── environment.yml          conda environment
 └── pyproject.toml           package + tool settings
@@ -89,7 +91,7 @@ FundScope/
 - `dim_date` — every calendar day, with trading-day flag, month, quarter, financial year
 - `dim_amc` — fund houses
 - `dim_category` — SEBI categories (Large Cap, Flexi Cap, Gilt, …) with asset class
-- `dim_scheme` — **SCD Type 2**: one row per scheme per period, so a scheme that changed category after SEBI's 2017 recategorisation keeps its history. Columns: scheme_code, ISIN(s), name, AMC, category, plan (direct/regular), option (growth/IDCW), is_index_fund, valid_from, valid_to, is_current, status (active/closed/merged)
+- `dim_scheme` — one row per scheme with its **last known** name, AMC and category (P3 found that AMFI's history is relabelled, so there are no true point-in-time categories to keep). Built from `data/interim/scheme_meta.parquet`. Columns: scheme_code, ISIN(s), scheme_name, fund_name, AMC, category, asset_class, vehicle (active/index/etf/fof), plan (direct/regular), option (growth/IDCW…), structure, first/last NAV date, status (active/closed/merged)
 
 **Facts**
 - `fact_nav_daily` — scheme_code, date, nav (grain: one row per scheme per trading day)
@@ -138,7 +140,7 @@ FundScope/
 - Daily moves above ±20% flagged for review (mergers, data errors)
 - Every direct plan has at most one regular twin
 - Every active fund in a covered category has a benchmark
-- `dim_scheme` periods don't overlap per scheme
+- Every scheme in `fact_nav_daily` has exactly one `dim_scheme` row, and every AMFI label is in `category_map`
 - Row counts logged at every stage, so any drop is visible
 
 ---

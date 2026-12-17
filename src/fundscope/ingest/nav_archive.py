@@ -292,6 +292,26 @@ def _log_profile(prof: dict) -> None:
 # ---------------------------------------------------------------- orchestration
 
 
+def remove_file(path: Path, attempts: int = 6, wait: float = 5.0) -> bool:
+    """Delete a file, retrying while Windows reports it locked.
+
+    A freshly written 1.2 GB file is often held open for a few seconds by antivirus or
+    the search indexer (WinError 32). The Parquet output is already complete by then, so
+    if the lock outlasts the retries we warn and carry on instead of failing the run.
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            path.unlink(missing_ok=True)
+            return True
+        except PermissionError:
+            if attempt == attempts:
+                log.warning("could not delete %s (still locked); delete it by hand", path)
+                return False
+            log.info("  %s is locked by another program; retrying in %.0fs", path.name, wait)
+            time.sleep(wait)
+    return False
+
+
 def run(settings: Settings, *, force: bool = False, keep_db: bool = False) -> dict:
     out_dir = archive_dir(settings)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -323,7 +343,7 @@ def run(settings: Settings, *, force: bool = False, keep_db: bool = False) -> di
     log.info("converting SQLite -> Parquet")
     counts = sqlite_to_parquet(db_path, out_dir)
     if not keep_db:
-        db_path.unlink()
+        remove_file(db_path)
 
     prof = profile(out_dir)
     (out_dir / PROFILE_FILE).write_text(json.dumps(prof, indent=2))
@@ -346,4 +366,12 @@ def _mb(n: int) -> str:
     return f"{n / 1e6:,.1f} MB"
 
 
-__all__ = ["Release", "decompress", "profile", "run", "sqlite_to_parquet", "tag_from_url"]
+__all__ = [
+    "Release",
+    "decompress",
+    "profile",
+    "remove_file",
+    "run",
+    "sqlite_to_parquet",
+    "tag_from_url",
+]

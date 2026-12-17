@@ -39,7 +39,15 @@ def test_ingest_passes_flags(tmp_path, monkeypatch):
     seen = {}
     monkeypatch.setattr(cli, "run_ingest", lambda settings, **kw: seen.update(kw))
     assert main(["ingest", "--force", "--keep-db"]) == 0
-    assert seen == {"force": True, "keep_db": True}
+    assert seen == {"force": True, "keep_db": True, "only": None}
+    assert main(["ingest", "--only", "amfi"]) == 0
+    assert seen["only"] == "amfi"
+
+
+def test_ingest_rejects_unknown_step():
+    with pytest.raises(SystemExit) as exit_info:
+        main(["ingest", "--only", "stocks"])
+    assert exit_info.value.code == 2
 
 
 def test_unknown_command_fails():

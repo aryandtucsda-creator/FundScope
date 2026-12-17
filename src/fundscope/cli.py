@@ -1,7 +1,7 @@
 """The single command line for the whole pipeline.
 
 fundscope info      show where everything lives and what is installed
-fundscope ingest    download raw data into data/raw            (P2, P3)
+fundscope ingest    download raw data, derive scheme metadata  (P2, P3)
 fundscope build     run dbt: staging -> intermediate -> marts  (P4 onwards)
 fundscope export    write the files the website reads          (P10)
 fundscope all       ingest, build and export in order          (used nightly, P11)
@@ -18,6 +18,7 @@ from collections.abc import Callable, Sequence
 from fundscope import __version__
 from fundscope.config import Settings, get_settings
 from fundscope.export import run as run_export
+from fundscope.ingest import STEPS as INGEST_STEPS
 from fundscope.ingest import run as run_ingest
 from fundscope.transform import run as run_build
 
@@ -48,6 +49,7 @@ def cmd_info(settings: Settings) -> None:
     print("Paths")
     print(f"  project     {settings.project_root}")
     print(f"  data        {where(settings.data_dir)}")
+    print(f"  interim     {where(settings.interim_dir)}")
     print(f"  warehouse   {where(settings.warehouse_path)}")
     print(f"  dbt project {where(settings.transform_dir)}")
     print(f"  site export {where(settings.export_dir)}")
@@ -63,11 +65,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-v", "--verbose", action="store_true", help="show debug messages")
     sub = parser.add_subparsers(dest="command", metavar="COMMAND", required=True)
     sub.add_parser("info", help="show paths and installed package versions")
-    ingest = sub.add_parser("ingest", help="download raw data into data/raw")
+    ingest = sub.add_parser("ingest", help="download raw data and build scheme metadata")
     ingest.add_argument("--force", action="store_true", help="re-download even if up to date")
     ingest.add_argument(
         "--keep-db", action="store_true", help="keep the decompressed SQLite file (~1.2 GB)"
     )
+    ingest.add_argument("--only", choices=INGEST_STEPS, help="run one step: nav, amfi, ter or meta")
     sub.add_parser("build", help="build the DuckDB warehouse with dbt")
     sub.add_parser("export", help="write the data files the website reads")
     sub.add_parser("all", help="run ingest, build and export in order")
@@ -92,7 +95,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     for name in stages:
         log.info("== %s ==", name)
         if name == "ingest" and args.command == "ingest":
-            run_ingest(settings, force=args.force, keep_db=args.keep_db)
+            run_ingest(settings, force=args.force, keep_db=args.keep_db, only=args.only)
         else:
             STAGES[name](settings)
     return 0
