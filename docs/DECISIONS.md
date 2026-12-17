@@ -1,0 +1,24 @@
+# Decisions
+
+One line per decision, newest last. Don't re-argue these without a new reason.
+
+- 2026-12-16 — Build FundScope first, NyayaLens second: data analytics internships are the earliest target, and NyayaLens benefits from finishing the December ML module.
+- 2026-12-16 — Aryan builds first and learns the internals later; LEARN.md tracks what to study.
+- 2026-12-16 — Code lives in C:\Users\L340\Projects\FundScope, outside OneDrive, so large data files never sync.
+- 2026-12-16 — Warehouse is DuckDB + dbt: the standard analytics-engineering stack, free, runs on a laptop.
+- 2026-12-16 — Benchmark for each active fund is an index fund of the same category: no separate index data needed, and it is what an investor could actually have bought instead.
+- 2026-12-16 — Dashboard is static HTML on GitHub Pages (free live link, preferred light/serif/green-heatmap style); a Power BI version comes in Stage 4.
+- 2026-12-17 — FundScope is one project with two layers: Analytics (data analytics) and Risk Lab (ML). Not two separate projects.
+- 2026-12-17 — Mutual funds only, no individual stocks; other assets are represented by gold, gilt, sector and international funds.
+- 2026-12-17 — No return forecasting. Risk Lab explains history (Panic Check, FOMO Check) and never gives buy/sell calls; the app is free.
+- 2026-12-17 — Build order: FundScope Analytics → NyayaLens core → FundScope Risk Lab.
+- 2026-12-17 — Primary NAV source is the historical-mf-data SQLite release (verified: daily releases, ~383 MB compressed, MIT). DuckDB reads it and converts it to Parquet.
+- 2026-12-17 — One Python package with a single CLI (`fundscope ingest | build | export | all`), so Windows needs no Makefile.
+- 2026-12-17 — Each build part ends with LEARN.md and INTERVIEW.md entries; one chat per part.
+- 2026-12-17 — Project folder moved to C:\Users\L340\OneDrive\Desktop\FundScope (supersedes the Projects\FundScope line above). OneDrive storage is full, so it won't sync. The data folder location is a single setting in config.py: if OneDrive ever starts syncing, move data/ outside OneDrive.
+- 2026-12-17 — CLI uses argparse (standard library) rather than Typer/Click: one fewer dependency, and `--help` is all we need.
+- 2026-12-17 — `src/` layout with an editable install (`pip install -e .`): tests run against the installed package, which catches packaging mistakes early.
+- 2026-12-17 — Data folder is `data/` by default and moves with the `FUNDSCOPE_DATA_DIR` environment variable, with no code change.
+- 2026-12-17 — CI (lint + tests on every push) is a separate workflow from the nightly data refresh, so code checks stay fast.
+- 2026-12-17 — Code is MIT-licensed, matching the main data source.
+- 2026-12-17 — Use a plain venv with Python 3.13 instead of conda: every dependency (dbt-duckdb 1.12, DuckDB, PyArrow, pandas) has Windows wheels for 3.13, and CI already uses pip. `environment.yml` stays as an optional alternative.

@@ -1,0 +1,26 @@
+# Conda environment for FundScope.
+# Create:  conda env create -f environment.yml
+# Update:  conda env update -f environment.yml --prune
+name: fundscope
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pip
+  # warehouse + data
+  - python-duckdb
+  - pandas
+  - pyarrow
+  - zstandard
+  - requests
+  # analysis
+  - jupyterlab
+  - matplotlib
+  # quality
+  - pytest
+  - ruff
+  - pip:
+      # dbt is installed from PyPI: dbt-duckdb brings dbt-core with it
+      - dbt-duckdb
+      # this project, in editable mode, so code changes apply without reinstalling
+      - -e .

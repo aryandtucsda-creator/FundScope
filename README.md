@@ -1,0 +1,37 @@
+# FundScope
+
+A self-updating report card for Indian mutual funds: do actively managed funds beat cheap index funds, and how much does the regular plan cost investors?
+
+![CI](https://github.com/aryandtucsda-creator/FundScope/actions/workflows/ci.yml/badge.svg)
+
+Work in progress — see `docs/SCOPE.md` for what it will do and `docs/STATUS.md` for where it stands.
+
+## Quick start
+
+```bat
+py -m venv .venv
+.venv\Scripts\activate
+python -m pip install --upgrade pip
+pip install -e ".[dev,dbt]"
+fundscope --help
+fundscope info        # paths and installed versions
+pytest -q
+```
+
+(Conda alternative: `conda env create -f environment.yml`.)
+
+## Pipeline
+
+| Command | What it does |
+|---|---|
+| `fundscope ingest` | download raw data into `data/raw` |
+| `fundscope build` | build the DuckDB warehouse with dbt |
+| `fundscope export` | write the files the website reads |
+| `fundscope all` | all three in order (what the nightly job runs) |
+
+Raw data and the warehouse live in `data/` (never committed). To keep them elsewhere, set `FUNDSCOPE_DATA_DIR`.
+
+## Data
+historical-mf-data by captn3m0 (MIT), AMFI, mfapi.in.
+
+*Analysis, not investment advice.* Code under the MIT licence.

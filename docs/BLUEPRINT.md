@@ -1,0 +1,195 @@
+# FundScope — Blueprint (Analytics layer)
+
+*The technical plan for Layer 1. The Risk Lab gets its own blueprint later; hooks for it are marked* **[RL]**.
+*Read with SCOPE.md (what) and BRIEF.md (how we work). This file is the "how it's built".*
+
+---
+
+## 1. What "done" looks like
+- A live website (GitHub Pages) that refreshes itself every night
+- Every Indian mutual fund searchable, each with a one-page report card
+- Five headline findings, each backed by a reproducible SQL/Python pipeline:
+  1. Share of active funds that beat a same-category index fund (survivorship-corrected)
+  2. ₹ cost of regular plans versus direct plans
+  3. How many "winning" funds are skill versus luck
+  4. Whether winners keep winning
+  5. The behaviour gap: what investors actually earned versus what their funds returned
+- Numbers cross-checked against S&P SPIVA India
+- A methodology page that explains every choice
+
+---
+
+## 2. Architecture
+
+```mermaid
+flowchart LR
+  A[historical-mf-data<br/>funds.db SQLite] --> I[ingest/ Python]
+  B[AMFI scheme master<br/>TER, flows, AUM] --> I
+  I --> R[data/raw<br/>Parquet]
+  R --> W[(DuckDB warehouse)]
+  W --> S[dbt staging]
+  S --> M[dbt marts]
+  M --> N[analysis notebooks]
+  M --> E[export JSON / Parquet]
+  E --> P[site on GitHub Pages]
+  G[GitHub Actions nightly] -.runs.-> I
+```
+
+**Flow in one sentence:** download raw files → store as Parquet → load into DuckDB → clean and model with dbt (staging → intermediate → marts) → analyse and export → static site.
+
+---
+
+## 3. Data sources (verified status)
+
+| Source | Format | Status |
+|---|---|---|
+| github.com/captn3m0/historical-mf-data — release `funds.db.zst` | SQLite (zstd-compressed, ~383 MB download), tables `schemes`, `nav`, `securities`; daily releases; MIT licence | **Verified 17 Dec 2026** |
+| Same repo, `data/` folder | Raw AMFI daily exports, unchanged (include category headers) | Verify in P3 — key to historical categories |
+| AMFI `NAVAll.txt` | Current scheme master: AMC, category, scheme name | Verify in P3 (laptop or Actions only) |
+| AMFI TER data | Expense ratios per scheme | Verify in P3 |
+| AMFI monthly category flows and scheme-wise AUM | Excel/HTML reports | Verify in P9 |
+| mfapi.in | JSON NAV per scheme | Fallback / daily top-up |
+
+Known data problems (from the archive's README): invalid ISINs (`NOTAPP`, `NA`, `IINF…`, lowercase) and invalid NAV strings (`#N/A`, `#DIV/0!`, `N.A.`, `B.C.`). Staging models must clean these.
+
+**Disk:** keep roughly 6–8 GB free on C: for raw + warehouse files.
+
+---
+
+## 4. Repository layout
+
+```
+FundScope/
+├── docs/                    BRIEF, SCOPE, BLUEPRINT, STATUS, DECISIONS, LEARN, INTERVIEW
+├── src/fundscope/           Python package
+│   ├── cli.py               one command line: fundscope ingest | build | export | all
+│   ├── config.py            paths and settings (data folder can live anywhere)
+│   ├── ingest/              nav_archive.py, amfi_master.py, ter.py, flows.py
+│   ├── metrics/             returns.py, xirr.py, risk.py, stats.py
+│   └── export/              site_data.py
+├── transform/               dbt project
+│   ├── models/staging/      stg_nav, stg_schemes, stg_securities, stg_ter, stg_flows
+│   ├── models/intermediate/ int_scheme_parsed, int_twin_pairs, int_benchmark_map
+│   ├── models/marts/        dims, facts, findings
+│   └── tests/               custom data tests
+├── analysis/                notebooks, one per finding
+├── site/                    dashboard source
+├── tests/                   pytest for Python code
+├── data/                    git-ignored: raw/, warehouse/
+├── .github/workflows/       nightly.yml
+├── environment.yml          conda environment
+└── pyproject.toml           package + tool settings
+```
+
+---
+
+## 5. Data model (star schema)
+
+**Dimensions**
+- `dim_date` — every calendar day, with trading-day flag, month, quarter, financial year
+- `dim_amc` — fund houses
+- `dim_category` — SEBI categories (Large Cap, Flexi Cap, Gilt, …) with asset class
+- `dim_scheme` — **SCD Type 2**: one row per scheme per period, so a scheme that changed category after SEBI's 2017 recategorisation keeps its history. Columns: scheme_code, ISIN(s), name, AMC, category, plan (direct/regular), option (growth/IDCW), is_index_fund, valid_from, valid_to, is_current, status (active/closed/merged)
+
+**Facts**
+- `fact_nav_daily` — scheme_code, date, nav (grain: one row per scheme per trading day)
+- `fact_ter_monthly` — expense ratio by scheme and month
+- `fact_flows_monthly` — category net flows; scheme AUM where available
+
+**Bridges / maps**
+- `int_twin_pairs` — each direct plan matched to its regular twin
+- `int_benchmark_map` — each active category mapped to its index-fund benchmark (e.g. Large Cap → a Nifty 50 index fund, direct growth)
+- **[RL]** `int_proxy_assets` — gold, gilt, sector and international funds tagged for the Risk Lab
+
+**Marts (findings)**
+- `mart_rolling_returns` — 1/3/5/10-year rolling CAGR per scheme
+- `mart_active_vs_passive` — % beating benchmark by category and window, with and without closed funds
+- `mart_regular_cost` — ₹ gap on a ₹10,000 SIP, by fund and category
+- `mart_risk_metrics` — alpha, beta, Sharpe, Sortino, max drawdown
+- `mart_skill_luck` — bootstrap p-values with false-discovery-rate correction
+- `mart_persistence` — quartile transition matrices
+- `mart_behaviour_gap` — time-weighted vs money-weighted returns by category
+
+---
+
+## 6. Key methods (one line each — details go in LEARN.md as we build)
+
+| Metric | Method |
+|---|---|
+| Daily return | NAV(t) / NAV(t−1) − 1, only across consecutive trading days |
+| Rolling CAGR | (NAV_end / NAV_start)^(1/years) − 1, for every start date |
+| SIP value / XIRR | Simulate monthly ₹10,000 purchases; solve for the rate that sets cash-flow NPV to zero |
+| Beat the benchmark | Fund's rolling CAGR > index fund's over the same window |
+| Survivorship | Closed and merged funds stay in the denominator for the windows they existed |
+| Regular-plan cost | SIP value (direct) − SIP value (regular) for the same fund |
+| Alpha / beta | OLS regression of fund excess returns on benchmark excess returns |
+| Risk-free rate | Overnight/liquid fund returns as a proxy (decided in P8) |
+| Sharpe / Sortino | Mean excess return ÷ volatility (Sortino: downside volatility only) |
+| Max drawdown | Largest peak-to-trough fall |
+| Skill vs luck | Bootstrap each fund's alpha; Benjamini–Hochberg correction across all funds |
+| Persistence | Quartile in period 1 → quartile in period 2, as a transition matrix |
+| Behaviour gap | Money-weighted return (using flows from AUM changes) − time-weighted return |
+
+---
+
+## 7. Data quality rules (dbt tests)
+- `(scheme_code, date)` unique in `fact_nav_daily`
+- NAV > 0 and numeric after cleaning
+- Daily moves above ±20% flagged for review (mergers, data errors)
+- Every direct plan has at most one regular twin
+- Every active fund in a covered category has a benchmark
+- `dim_scheme` periods don't overlap per scheme
+- Row counts logged at every stage, so any drop is visible
+
+---
+
+## 8. Dashboard pages
+1. **Home** — the five headline findings as big numbers with one chart each
+2. **Fund report card** — search any fund: returns vs benchmark, risk metrics, regular-plan cost, quartile history
+3. **Category heatmaps** — % beating the index by category × window (green heatmap)
+4. **Regular vs direct calculator** — pick a fund, an amount, a period
+5. **Behaviour gap stories** — silver, small-cap and thematic case studies
+6. **Methodology** — every choice explained, with limitations
+
+Style: light theme, serif fonts, green heatmaps. Option to evaluate in P10: DuckDB-WASM, so the browser queries Parquet files directly with no server.
+
+---
+
+## 9. Build parts
+Each part ends with: code + tests in the repo, a LEARN.md entry (concepts, why this choice, alternatives), 3–5 interview questions in INTERVIEW.md, and STATUS.md updated. **One chat per part.**
+
+| Part | What gets built | Done when | Hours |
+|---|---|---|---|
+| P1 | Environment + skeleton: conda env, package, CLI, config, repo on GitHub | `fundscope --help` runs; first push done | 1.5 |
+| P2 | NAV archive ingest: download, decompress, SQLite → Parquet, profile | Row counts, date range and scheme count logged | 2 |
+| P3 | Scheme metadata: AMFI master, historical categories, TER; parse plan/option | Every scheme has AMC, category, plan, option | 3 |
+| P4 | dbt warehouse: staging, dims (SCD2), facts, tests | `dbt build` passes all tests | 4 |
+| P5 | Matching: direct–regular twins, benchmark map, [RL] proxy tags | Match rates reported; spot-checks pass | 2.5 |
+| P6 | Returns engine: daily, rolling CAGR, SIP + XIRR | Unit tests match hand-calculated examples | 3 |
+| P7 | Core findings: active vs passive (survivorship-corrected), regular cost, TER vs returns | Findings 1–2 in marts + notebook | 5 |
+| P8 | Risk + statistics: alpha/beta, Sharpe, Sortino, drawdown, skill vs luck, persistence | Findings 3–4 in marts + notebook | 5 |
+| P9 | Behaviour gap: flows, money-weighted returns, case studies | Finding 5 + three case studies | 3.5 |
+| P10 | Dashboard: all six pages | Site runs locally from exported data | 8 |
+| P11 | Automation: nightly GitHub Action + Pages deploy | Site updates itself overnight | 2 |
+| P12 | Validation: SPIVA cross-check, data-quality report, test coverage | Differences from SPIVA explained | 4 |
+| P13 | Showcase: README, demo video, PPT, LinkedIn post, interview bank | Ready to put on the resume | 5 |
+| Extra | Power BI version of the dashboard | .pbix in repo | 3 |
+
+**Total ≈ 52 hours.** (Earlier estimate was 55–60; this is the sharper count, with the difference left as buffer.)
+
+---
+
+## 10. Risks and fallbacks
+| Risk | Fallback |
+|---|---|
+| Historical categories missing for closed schemes | Infer from scheme names + raw AMFI headers; flag unknowns |
+| Scheme-wise AUM history unavailable | Behaviour gap at category level using AMFI category flows |
+| Direct–regular names don't match cleanly | Fuzzy matching on normalised names + same AMC + launch dates; manual review list |
+| Archive download too slow on laptop | Run P2 inside GitHub Actions and download the Parquet output |
+| NAV adjustments (mergers, splits) | Flag large jumps; exclude flagged days from returns |
+
+---
+
+## 11. Credits
+- Data: historical-mf-data by captn3m0 (MIT), AMFI, mfapi.in
+- Built with Claude (Anthropic) as a coding partner
