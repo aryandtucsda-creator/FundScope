@@ -1,17 +1,14 @@
 """Download raw data into data/raw.
 
-P2 adds nav_archive.py (historical-mf-data SQLite -> Parquet).
+P2: nav_archive.py (historical-mf-data SQLite -> Parquet).
 P3 adds amfi_master.py and ter.py; P9 adds flows.py.
 """
 
 from __future__ import annotations
 
-import logging
-
 from fundscope.config import Settings
+from fundscope.ingest import nav_archive
 
-log = logging.getLogger(__name__)
 
-
-def run(settings: Settings) -> None:
-    log.info("ingest is not built yet (comes in P2). Raw folder: %s", settings.raw_dir)
+def run(settings: Settings, *, force: bool = False, keep_db: bool = False) -> None:
+    nav_archive.run(settings, force=force, keep_db=keep_db)

@@ -22,3 +22,7 @@ One line per decision, newest last. Don't re-argue these without a new reason.
 - 2026-12-17 — CI (lint + tests on every push) is a separate workflow from the nightly data refresh, so code checks stay fast.
 - 2026-12-17 — Code is MIT-licensed, matching the main data source.
 - 2026-12-17 — Use a plain venv with Python 3.13 instead of conda: every dependency (dbt-duckdb 1.12, DuckDB, PyArrow, pandas) has Windows wheels for 3.13, and CI already uses pip. `environment.yml` stays as an optional alternative.
+- 2026-12-17 — SQLite → Parquet uses Python's built-in sqlite3 + PyArrow in 500k-row batches, not DuckDB's sqlite extension (supersedes "DuckDB reads it" above): no extension download at run time, explicit column types, ~90 s for 37.5 M rows is fine for a nightly job. DuckDB is used for profiling.
+- 2026-12-17 — Raw layer stays faithful: values are not cleaned at ingest. The only change is splitting `nav` into a numeric `nav` and a text `nav_raw`, because SQLite can store text in a FLOAT column and Parquet needs one type per column.
+- 2026-12-17 — Ingest is idempotent: it reads the release tag from GitHub's "latest" redirect and skips work when the stored manifest already has that tag (`--force` overrides). The decompressed 1.2 GB .db is deleted after conversion unless `--keep-db`.
+- 2026-12-17 — Downloads and Parquet writes go to `.part` files and are renamed at the end, so an interrupted run never leaves a file that looks complete.

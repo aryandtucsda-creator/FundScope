@@ -63,7 +63,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-v", "--verbose", action="store_true", help="show debug messages")
     sub = parser.add_subparsers(dest="command", metavar="COMMAND", required=True)
     sub.add_parser("info", help="show paths and installed package versions")
-    sub.add_parser("ingest", help="download raw data into data/raw")
+    ingest = sub.add_parser("ingest", help="download raw data into data/raw")
+    ingest.add_argument("--force", action="store_true", help="re-download even if up to date")
+    ingest.add_argument(
+        "--keep-db", action="store_true", help="keep the decompressed SQLite file (~1.2 GB)"
+    )
     sub.add_parser("build", help="build the DuckDB warehouse with dbt")
     sub.add_parser("export", help="write the data files the website reads")
     sub.add_parser("all", help="run ingest, build and export in order")
@@ -87,7 +91,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     stages = list(STAGES) if args.command == "all" else [args.command]
     for name in stages:
         log.info("== %s ==", name)
-        STAGES[name](settings)
+        if name == "ingest" and args.command == "ingest":
+            run_ingest(settings, force=args.force, keep_db=args.keep_db)
+        else:
+            STAGES[name](settings)
     return 0
 
 
