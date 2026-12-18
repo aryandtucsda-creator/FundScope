@@ -1,0 +1,14 @@
+priority,pattern,category,note
+1,tax|elss|long term equity|ltef|equity linked saving,ELSS,tax-saving funds
+2,small.*mid|mid.*small|emerging,,mixed or unclear size: left out of category findings
+3,small ?cap|smaller compan|micro ?cap,Small Cap,
+4,mid ?cap|midcap,Mid Cap,
+5,top 200|top 250|large (and|&) mid|large ?& ?mid,Large & Mid Cap,
+6,blue ?chip|top 100|top 50|large ?cap|frontline|\bfocused large,Large Cap,
+7,bank|financ|pharma|health|infra|technology|\btech|digital|fmcg|consum|energy|power|psu|media|entertainment|commodit|natural resource|realty|real estate|auto|international|global|world|asia|china|japan|\bus\b|nasdaq|mnc|gold|metal|service|manufactur|thematic|esg|rural|transport|logistic,Sectoral/Thematic,
+8,dividend yield,Dividend Yield,
+9,contra,Contra,
+10,value,Value,
+11,multi ?cap,Multi Cap,
+12,flexi ?cap,Flexi Cap,
+13,focus,Focused,

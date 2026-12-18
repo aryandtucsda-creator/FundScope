@@ -26,3 +26,16 @@
 {% macro name_key(col) -%}
     nullif(trim(regexp_replace(lower({{ col }}), '\s+', ' ', 'g'), ' -.'), '')
 {%- endmacro %}
+
+{#- Looser key for names that drift between sources: drops "(formerly ...)" notes,
+    "S&P BSE" -> "BSE" (2024 rebrand), "&" -> "and", punctuation, and filler words
+    (fund, the, scheme, mf, mutual). Used only as a fallback after an exact name_key match. -#}
+{% macro loose_key(col) -%}
+    nullif(trim(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(
+        lower({{ col }}),
+        '\((formerly|erstwhile)[^)]*\)?', '', 'g'),
+        's\s*&\s*p\s+bse', 'bse', 'g'),
+        '&', ' and ', 'g'),
+        '[^a-z0-9]+', ' ', 'g'),
+        '\b(fund|the|scheme|mf|mutual)\b', ' ', 'g')), '')
+{%- endmacro %}

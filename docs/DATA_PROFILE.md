@@ -122,3 +122,57 @@ Warehouse file: ~550 MB.
 ## Notes for later parts
 - `dim_scheme.status = closed` mixes matured, wound-up and merged schemes: P5/P6 separate mergers using the large-move list and name matching.
 - `fact_ter_monthly` is per fund; P5 links `fund_key` to direct/regular scheme codes.
+
+---
+
+# Data profile — matching (P5)
+
+*First build of `models/intermediate/`, 18 Dec 2026: 8 tables, 41 new data tests, all passing (~15 s on top of the P4 build). The rates below are rebuilt every run in `audit.audit_match_rates` and printed by `fundscope build`.*
+
+## Match rates
+| Area | Measure | Matched | Of | Share |
+|---|---|---|---|---|
+| Twins | live direct plans (not ETFs) with a regular twin | 3,966 | 4,068 | **97.5 %** |
+| Twins | closed direct plans with a regular twin | 7,946 | 8,406 | 94.5 % |
+| Twins | direct plans with a **NAV-confirmed** twin | 11,730 | 12,474 | 94.0 % |
+| Twins | live regular plans (alive after 2013) with a direct twin | 3,952 | 4,359 | 90.7 % |
+| TER | fund-months linked to a fund, 2023-25 | 53,469 | 55,354 | **96.6 %** |
+| TER | fund-months linked to a fund, 2026 | 25,443 | 25,634 | 99.3 % |
+| Benchmark | active equity share classes with a benchmark | 3,398 | 4,256 | 79.8 % |
+| Benchmark | … of those, by their own category or sector index | 2,778 | 3,398 | 81.8 % |
+| Category | legacy "Growth" equity funds given a category from their name | 599 | 1,381 | 43.4 % |
+
+## Twins (`int_twin_candidates` → `int_twin_pairs`)
+- **Names alone are not enough.** Same AMC + fund name + option gave exactly one regular candidate for 89 % of direct plans, two or more for 9 % (SBI Liquid Fund has four regular IDCW classes: retail and institutional plans, and frequencies AMFI's current names no longer print), none for 7 %.
+- **NAVs settle it.** Over the first 400 shared days, true twins' daily returns differ by under 0.2 % on 98–100 % of days; the start NAV ratio picks between several tracking candidates (Jan 2013 direct plans launched at exactly the regular NAV — SBI Liquid's twin is the class with ratio 0.0000).
+- **Confidence:** high 11,196 (NAV-confirmed, exact name, mutual first choice) · medium 637 · low 79. 221 pairs come from fuzzy names (mostly fixed-maturity plans whose two plans are spelt differently, e.g. "Kotka FMP" vs "Kotak FMP").
+- **Fixed on the way:** fuzzy matching first paired *different* UTI fixed-term series (XXI-XI with XXI-XII): debt NAVs move too little for the NAV test to tell them apart. Fuzzy names now must share every series number and numeral.
+- Unpaired live directs (102) are mostly direct-only share classes (unknown option, new IDCW variants) and a few renamed funds whose regular name differs.
+- **Review list:** 146 confirmed pairs where direct trails regular by over 0.5 %/yr (`direct_lags_regular`) — not possible over long windows for true twins; to check in P6.
+- **Spot checks:** 11 hand-checked pairs in `seeds/twin_spot_checks.csv` (HDFC Large Cap, Parag Parikh Flexi Cap, SBI Liquid, HDFC Gilt…) are a dbt test: matching must always return them.
+
+## TER (`int_ter_fund_links` → `int_ter_matched`)
+- Exact names matched only ~70 % of 2023 fund-months, because TER rows carry the name *of that month* and `dim_scheme` the *last known* name (Frontline Equity → Large Cap, "S&P BSE" → "BSE", Tax Advantage → ELSS Tax Saver, SEBI's July 2026 wave of "Duration" → "Term" renames).
+- Rename chains: 259 old names linked through NSDL scheme codes (Apr 2026 on), 259 through name + TER continuity. Result: 2,376 TER names match exactly, 446 through a rename, 104 on a looser name key; 126 stay unmatched.
+- `int_ter_matched`: 321,474 rows, 9,548 schemes, Apr 2023 → Dec 2026; each share class carries its own plan's TER.
+
+## Benchmarks (`int_benchmark_funds` → `int_benchmark_map`)
+| Index | Benchmark fund (rank 1) | Direct from | Used for |
+|---|---|---|---|
+| Nifty 50 | UTI Nifty 50 Index Fund | Jan 2013 (regular 2006) | Large Cap |
+| Nifty Midcap 150 | Motilal Oswal Nifty Midcap 150 Index | Sep 2019 | Mid Cap |
+| Nifty Smallcap 250 | Motilal Oswal Nifty Smallcap 250 Index | Sep 2019 | Small Cap |
+| Nifty 500 | Motilal Oswal Nifty 500 Index | Sep 2019 | Flexi, Focused, Value, Contra, Dividend Yield, ELSS, other themes |
+| Nifty LargeMidcap 250 | Edelweiss Nifty Large Midcap 250 Index | Dec 2021 | Large & Mid Cap |
+| Nifty 500 Multicap 50:25:25 | HDFC Nifty500 Multicap 50:25:25 Index | Aug 2024 | Multi Cap |
+| Sector indices | Financial Services, IT, Pharma, Consumption, Infrastructure, Auto | 2022–2024 | Sectoral/Thematic by name |
+
+- **Basis:** category 2,218 · sector theme 560 · Nifty 500 fallback 620 · not covered 858 (779 legacy funds of unknown size, 79 international funds).
+- **The big caveat for Finding 1:** outside Large Cap, index funds only exist from 2019, so long "beat the benchmark" windows are possible for Large Cap only (open question for P7).
+
+## Categories and closures (`int_scheme_enriched`)
+- Legacy "Growth" funds: 599 of 1,381 inferred from name words — Sectoral/Thematic 164, Value 115 (mostly closed-ended "Value Fund Series"), Large Cap 95, Small Cap 90, Focused 54, Mid Cap 33, others 48. The rest (closed-ended series, "Opportunities", "Equity Fund") stay unknown.
+- Closure types: matured 23,558 · live 8,803 · merged or wound up 4,699 · no NAV 572 · share class closed 538 · segregated portfolio 260.
+
+## [RL] Proxy assets (`int_proxy_assets`)
+2,121 schemes in 16 groups: gold 131, silver 79, gilt 507, 10-year gilt 65, US 68, global 244, and sectors — banking & financial 244, consumption 167, infrastructure 141, healthcare 114, IT 113, energy 71, auto 59, realty 51, metal 35, PSU 32. Representatives with history from 2006–07 for most groups (gold: UTI Gold ETF, Apr 2007); silver only from Jan 2022 and metal from Oct 2019.

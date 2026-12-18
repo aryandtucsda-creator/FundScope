@@ -1,0 +1,25 @@
+category,theme,theme_pattern,index_name,priority
+Large Cap,,,Nifty 50,1
+Large Cap,,,Nifty 100,2
+Large & Mid Cap,,,Nifty LargeMidcap 250,1
+Large & Mid Cap,,,Nifty 500,2
+Mid Cap,,,Nifty Midcap 150,1
+Small Cap,,,Nifty Smallcap 250,1
+Multi Cap,,,Nifty 500 Multicap 50:25:25,1
+Multi Cap,,,Nifty 500,2
+Flexi Cap,,,Nifty 500,1
+Focused,,,Nifty 500,1
+Value,,,Nifty 500,1
+Contra,,,Nifty 500,1
+Dividend Yield,,,Nifty 500,1
+ELSS,,,Nifty 500,1
+Sectoral/Thematic,international,international|global|world|overseas|nasdaq|u\.s\.|\bus\b|usa|american|asia|china|japan|europe|emerging market|greater china|developed market,,0
+Sectoral/Thematic,banking & financial,bank|financ|bfsi,Nifty Financial Services,1
+Sectoral/Thematic,banking & financial,bank|financ|bfsi,Nifty Bank,2
+Sectoral/Thematic,technology,technology|digital|\bit\b|tech|internet,Nifty IT,1
+Sectoral/Thematic,healthcare,pharma|health,Nifty Pharma,1
+Sectoral/Thematic,healthcare,pharma|health,Nifty Healthcare,2
+Sectoral/Thematic,consumption,consum|fmcg,Nifty India Consumption,1
+Sectoral/Thematic,infrastructure,infra,BSE India Infrastructure,1
+Sectoral/Thematic,auto,\bauto|mobility|transport,Nifty Auto,1
+Sectoral/Thematic,other theme,,Nifty 500,9

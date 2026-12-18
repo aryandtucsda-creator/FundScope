@@ -69,3 +69,20 @@ I flag it, I don't delete it. Staging keeps the original text next to every clea
 
 **Q: Why dbt rather than a Python script?**
 Each model is a plain `select` with its dependencies declared through `ref()`, so dbt knows the order, can rebuild just one model and what's downstream of it, and draws the lineage graph for the docs. Tests sit next to the models in YAML and run in the same command. It's also what analytics-engineering teams use, so the project reads the way their own repos do. Python stays where it's stronger — downloads and regex parsing, which are easier to unit-test in pytest.
+
+## P5 — Matching
+
+**Q: How did you match each direct plan to its regular plan?**
+In two steps. Names propose: same fund house, same normalised fund name, compatible option — that gives a single candidate for 89 % of direct plans but several for 9 %, because old retail and institutional classes and IDCW frequencies have the same current name. Then the NAVs decide: two share classes of one portfolio move together every day, so I check that their daily returns differ by under 0.2 % on at least 90 % of their first 400 shared days. Between several tracking candidates, the right one is the class whose NAV equalled the direct plan's on launch day — SEBI's direct plans started in January 2013 at the regular plan's NAV. The pairing is one-to-one: 97.5 % of live direct plans matched, 94 % confirmed by NAVs, and eleven hand-checked pairs are a test that must always pass.
+
+**Q: Tell me about a bug you caught in your own matching.**
+Fuzzy matching for fixed-maturity plans paired UTI's "Series XXI-XI" with "Series XXI-XII" — two different funds. My NAV check passed because debt NAVs barely move, so almost any two debt funds "track" within 0.2 %. My first fix was a tighter tolerance, but that broke true twins whose NAVs are printed to two decimals near ₹10 — the rounding alone is 0.05 %. The right fix was narrower: fuzzy names must share every series number and Roman numeral. Lesson: fix the specific false positive instead of loosening or tightening everything.
+
+**Q: Your expense ratio data has no scheme code. How did you join it?**
+By name, which only matched about 70 % of 2023 rows, because the TER file uses the name the fund had that month while my scheme table has the latest name — and funds get renamed a lot (SEBI's 2024 index rebrand, a wave of renames in July 2026). So I rebuilt each fund's chain of names: from April 2026 the source carries an NSDL scheme code, which proves a rename; before that, a name that stops and a similar name from the same fund house that starts within three months, with nearly the same TER, is the same fund. A recursive query follows each chain to the newest name. Coverage went to 96.6 % for 2023-25 and 99.3 % for 2026.
+
+**Q: What is each active fund benchmarked against, and why an index fund?**
+The index fund an investor could actually have bought instead: Nifty 50 for Large Cap, Midcap 150, Smallcap 250, LargeMidcap 250, Nifty 500 for flexi-cap-style categories, and a sector index for sector funds where one exists. An index fund's NAV, like the fund's, includes reinvested dividends and real costs, so the comparison is fair. The catch, which I report rather than hide: outside Large Cap, index funds only exist from 2019, so ten-year comparisons are only possible for Large Cap.
+
+**Q: What did you do with funds that closed?**
+Classified why they closed: matured (closed-ended plans), share class closed while the fund lives on (SEBI's 2018 one-plan rule), segregated portfolio, or merged or wound up. The data can't separate a merger from a wind-up — there are no AUM or merger records — and both count the same for survivorship bias, so they share a label. All of them stay in the denominator for the years they existed.

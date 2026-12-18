@@ -31,3 +31,49 @@ seeds:
                 values: [active, index, etf, fof]
       - name: asset_class
         description: Blank where the label mixes asset classes (index funds, FoFs, "Other ETFs").
+
+  - name: index_catalog
+    description: Market indices used as benchmarks, with the name patterns that identify index funds tracking each (P5).
+    config:
+      column_types: {index_name: varchar, include_pattern: varchar, exclude_pattern: varchar, note: varchar}
+    columns:
+      - name: index_name
+        data_tests: [unique, not_null]
+
+  - name: benchmark_rules
+    description: Category (and, for Sectoral/Thematic, a name pattern) -> index. Lowest priority with an available index fund wins; a blank index means not covered.
+    config:
+      column_types: {category: varchar, theme: varchar, theme_pattern: varchar, index_name: varchar, priority: integer}
+    columns:
+      - name: index_name
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('index_catalog')
+                field: index_name
+
+  - name: legacy_category_rules
+    description: Name patterns that give pre-2018 legacy "Growth" equity funds a SEBI category (first match by priority; blank category = leave out).
+    config:
+      column_types: {priority: integer, pattern: varchar, category: varchar, note: varchar}
+    columns:
+      - name: priority
+        data_tests: [unique, not_null]
+
+  - name: proxy_rules
+    description: "[RL] Name patterns that tag gold, silver, gilt, sector and international funds as proxies for other assets."
+    config:
+      column_types: {priority: integer, proxy_group: varchar, asset_type: varchar, pattern: varchar, exclude_pattern: varchar, asset_classes: varchar}
+    columns:
+      - name: priority
+        data_tests: [unique, not_null]
+      - name: proxy_group
+        data_tests: [unique, not_null]
+
+  - name: twin_spot_checks
+    description: Hand-checked direct-regular pairs; tests/assert_twin_spot_checks.sql fails if matching ever picks a different twin.
+    config:
+      column_types: {direct_code: bigint, regular_code: bigint, fund_name: varchar, why_we_trust_it: varchar}
+    columns:
+      - name: direct_code
+        data_tests: [unique, not_null]

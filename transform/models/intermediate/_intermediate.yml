@@ -1,0 +1,112 @@
+version: 2
+
+models:
+  - name: int_scheme_enriched
+    description: One row per scheme - category for findings (legacy "Growth" funds inferred from names) and why closed schemes closed.
+    columns:
+      - name: scheme_code
+        data_tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_scheme')
+                field: scheme_code
+      - name: category_source
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [amfi, inferred_from_name, unknown_legacy]
+      - name: closure_type
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [live, no_nav, matured, segregated_portfolio, share_class_closed, merged_or_wound_up]
+
+  - name: int_twin_candidates
+    description: Every plausible direct-regular pair with its NAV evidence (daily tracking, start NAV ratio, drift).
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [direct_code, regular_code]
+    columns:
+      - name: match_method
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [exact_name, fuzzy_name]
+
+  - name: int_twin_pairs
+    description: Each direct plan matched to at most one regular twin, one-to-one (BLUEPRINT §7).
+    data_tests:
+      - expression_is_true:
+          arguments:
+            expression: "direct_option = regular_option or 'idcw' in (direct_option, regular_option)"
+    columns:
+      - name: direct_code
+        description: Every direct plan has at most one regular twin.
+        data_tests: [unique, not_null]
+      - name: regular_code
+        description: ...and every regular plan at most one direct twin.
+        data_tests: [unique, not_null]
+      - name: confidence
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [high, medium, low]
+
+  - name: int_ter_fund_links
+    description: Each fund name in the TER history linked to a dim_scheme fund, through its chain of renames.
+    columns:
+      - name: ter_fund_key
+        data_tests: [unique, not_null]
+      - name: match_method
+        description: exact, renamed, loose, renamed_loose; null = unmatched (kept so the rate is visible).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [exact, renamed, loose, renamed_loose]
+
+  - name: int_ter_matched
+    description: Expense ratio per scheme code and month (direct plans get the Direct column, regular plans the Regular column).
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [month_start, scheme_code]
+    columns:
+      - name: ter_total
+        data_tests: [not_null]
+
+  - name: int_benchmark_funds
+    description: Index funds that can stand in for each index in the index_catalog seed; benchmark_rank 1 is used.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [index_name, direct_code]
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [index_name, benchmark_rank]
+
+  - name: int_benchmark_map
+    description: Benchmark index fund for every active equity share class (category, sector theme, or Nifty 500 fallback).
+    columns:
+      - name: scheme_code
+        data_tests: [unique, not_null]
+      - name: benchmark_direct_code
+        description: Every active fund in a covered category has a benchmark (BLUEPRINT §7).
+        data_tests:
+          - not_null:
+              config:
+                where: "is_covered"
+      - name: basis
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [category, theme, broad_market_fallback, not_covered]
+
+  - name: int_proxy_assets
+    description: "[RL] Gold, silver, gilt, sector and international funds tagged for the Risk Lab, with one representative per group."
+    columns:
+      - name: scheme_code
+        data_tests: [unique, not_null]

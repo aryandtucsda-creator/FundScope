@@ -57,6 +57,9 @@ def write_fixtures(data: Path) -> None:
         union all  -- closed-ended plan that matured at the end of January
         select 301, strftime(d, '%Y-%m-%d'), 10.0, null
         from ({_days(WEEKDAYS + " and d <= date '2025-01-31'")})
+        union all  -- Nifty 50 index fund: the Large Cap benchmark (P5)
+        select 401, strftime(d, '%Y-%m-%d'), 100 + 0.1 * row_number() over (order by d), null
+        from ({_days(WEEKDAYS)})
     """
     copy(nav, "raw/nav_archive/nav.parquet")
 
@@ -67,6 +70,7 @@ def write_fixtures(data: Path) -> None:
             (102, 'Axis Large Cap Fund - Regular Plan - Growth'),
             (201, 'Axis Liquid Fund - Direct Plan - Growth'),
             (301, 'Axis FMP Series 1 - Growth'),
+            (401, 'Axis Nifty 50 Index Fund - Direct Plan - Growth'),
             (999, 'Axis New Fund - Growth')
         ) t(scheme_code, scheme_name)""",
         "raw/nav_archive/schemes.parquet",
@@ -121,7 +125,8 @@ def write_fixtures(data: Path) -> None:
         from (values
             ('2025-02', 'AXIS LARGE CAP FUND', 1.5, 1.6, 0.6, 0.7),
             ('2025-02', 'Axis  Large Cap Fund', 1.5, 1.6, 0.6, 0.7),
-            ('2025-02', 'Axis Liquid Fund', 0.2, 0.25, 0.1, 0.12)
+            ('2025-02', 'Axis Liquid Fund', 0.2, 0.25, 0.1, 0.12),
+            ('2025-01', 'Axis Liquid Fund - Retail', 0.2, 0.25, 0.1, 0.12)
         ) t(month, scheme_name, regular_base, regular_total, direct_base, direct_total)
     """,
         "raw/ter/ter_monthly.parquet",
@@ -131,7 +136,7 @@ def write_fixtures(data: Path) -> None:
         """
         select scheme_code::bigint scheme_code, scheme_name, fund_name,
                'Axis Mutual Fund' amc, structure, section amfi_section, era label_era,
-               asset_class, category, 'active' vehicle, plan, 'name' plan_source,
+               asset_class, category, vehicle, plan, 'name' plan_source,
                'growth' "option", 'growth' option_group, null::varchar idcw_frequency,
                'name' option_source, null::varchar legacy_class,
                null::varchar isin_growth_payout, null::varchar isin_reinvest,
@@ -141,21 +146,24 @@ def write_fixtures(data: Path) -> None:
         from (values
             (101, 'Axis Large Cap Fund - Direct Plan - Growth', 'Axis Large Cap Fund',
              'Open', 'Equity Scheme - Large Cap Fund', 'sebi2017', 'Equity', 'Large Cap',
-             'direct', '2025-01-01', '2025-03-31', 63),
+             'active', 'direct', '2025-01-01', '2025-03-31', 63),
             (102, 'Axis Large Cap Fund - Regular Plan - Growth', 'Axis Large Cap Fund',
              'Open', 'Equity Scheme - Large Cap Fund', 'sebi2017', 'Equity', 'Large Cap',
-             'regular', '2025-01-01', '2025-03-31', 63),
+             'active', 'regular', '2025-01-01', '2025-03-31', 63),
             (201, 'Axis Liquid Fund - Direct Plan - Growth', 'Axis Liquid Fund',
              'Open', 'Debt Scheme - Liquid Fund', 'sebi2017', 'Debt', 'Liquid',
-             'direct', '2025-01-01', '2025-03-31', 90),
+             'active', 'direct', '2025-01-01', '2025-03-31', 90),
             (301, 'Axis FMP Series 1 - Growth', 'Axis FMP Series 1',
              'Close', 'Income', 'legacy', 'Debt', 'Debt - Legacy Income',
-             'regular', '2025-01-01', '2025-01-31', 22),
+             'active', 'regular', '2025-01-01', '2025-01-31', 22),
+            (401, 'Axis Nifty 50 Index Fund - Direct Plan - Growth', 'Axis Nifty 50 Index Fund',
+             'Open', 'Other Scheme - Index Funds', 'sebi2017', 'Equity', 'Index Fund',
+             'index', 'direct', '2025-01-01', '2025-03-31', 63),
             (999, 'Axis New Fund - Growth', 'Axis New Fund',
              'Open', 'Equity Scheme - Large Cap Fund', 'sebi2017', 'Equity', 'Large Cap',
-             'regular', null, null, null)
+             'active', 'regular', null, null, null)
         ) t(scheme_code, scheme_name, fund_name, structure, section, era, asset_class,
-            category, plan, first_nav, last_nav, n_navs)
+            category, vehicle, plan, first_nav, last_nav, n_navs)
     """,
         "interim/scheme_meta.parquet",
     )
@@ -243,10 +251,11 @@ def test_dims_one_row_per_scheme_with_status(built):
         (102, "live"),
         (201, "live"),
         (301, "closed"),
+        (401, "live"),
         (999, "no_nav"),
     ]
     assert q(con, "select amc_name, n_schemes, n_live_schemes from core.dim_amc") == [
-        ("Axis Mutual Fund", 5, 3),
+        ("Axis Mutual Fund", 6, 4),
     ]
     # every canonical category in the seed, with its scheme count
     assert q(con, "select n_schemes from core.dim_category where category = 'Large Cap'") == [
@@ -313,6 +322,7 @@ def test_ter_deduplicated_per_fund_and_month(built):
     ) == [
         ("axis large cap fund", 2, pytest.approx(0.9)),
         ("axis liquid fund", 1, pytest.approx(0.13)),
+        ("axis liquid fund - retail", 1, pytest.approx(0.13)),
     ]
 
 
@@ -320,7 +330,73 @@ def test_row_counts_cover_every_layer(built):
     s, *_ = built
     counts = {model: n for _, model, n, _ in tr.row_counts(s.warehouse_path)}
     assert counts["nav_archive.nav"] == counts["stg_nav"] == counts["fact_nav_daily"] + 1
-    assert counts["dim_scheme"] == counts["interim.scheme_meta"] == 5
+    assert counts["dim_scheme"] == counts["interim.scheme_meta"] == 6
+    assert counts["int_twin_pairs"] == 1 and counts["int_benchmark_map"] == 2
+
+
+def test_twins_pair_direct_with_regular_on_nav_evidence(built):
+    _, con, *_ = built
+    # 102 has a bad NAV and a doubling, yet tracks 101 on all but ~2 days
+    assert q(
+        con,
+        "select direct_code, regular_code, match_method, nav_confirmed, confidence "
+        "from intermediate.int_twin_pairs",
+    ) == [(101, 102, "exact_name", True, "high")]
+    # the liquid fund (201) and the index fund (401) have no regular plan: no twin
+    assert q(con, "select count(*) from intermediate.int_twin_candidates") == [(1,)]
+
+
+def test_ter_follows_renames_and_reaches_scheme_codes(built):
+    _, con, *_ = built
+    assert q(
+        con,
+        "select ter_fund_key, fund_key, match_method from intermediate.int_ter_fund_links "
+        "order by 1",
+    ) == [
+        ("axis large cap fund", "axis large cap fund", "exact"),
+        ("axis liquid fund", "axis liquid fund", "exact"),
+        ("axis liquid fund - retail", "axis liquid fund", "renamed"),
+    ]
+    rows = q(
+        con,
+        "select month_start::varchar, scheme_code, ter_total from intermediate.int_ter_matched "
+        "order by 1, 2",
+    )
+    assert rows == [
+        ("2025-01-01", 201, pytest.approx(0.12)),  # January row filed under the old name
+        ("2025-02-01", 101, pytest.approx(0.7)),  # direct plan -> Direct column
+        ("2025-02-01", 102, pytest.approx(1.6)),  # regular plan -> Regular column
+        ("2025-02-01", 201, pytest.approx(0.12)),
+    ]
+
+
+def test_benchmark_map_uses_the_category_index_fund(built):
+    _, con, *_ = built
+    assert q(
+        con,
+        "select scheme_code, index_name, benchmark_direct_code, basis "
+        "from intermediate.int_benchmark_map order by 1",
+    ) == [
+        (101, "Nifty 50", 401, "category"),
+        (102, "Nifty 50", 401, "category"),
+    ]
+
+
+def test_closure_types_and_match_rates(built):
+    _, con, *_ = built
+    sql = "select scheme_code, closure_type from intermediate.int_scheme_enriched"
+    assert dict(q(con, sql)) == {
+        101: "live",
+        102: "live",
+        201: "live",
+        301: "matured",
+        401: "live",
+        999: "no_nav",
+    }
+    rates = {m: (a, b) for _, m, a, b in q(con, "select * from audit.audit_match_rates")}
+    assert {m: (a, b) for _, m, a, b in tr.match_rates(built[0].warehouse_path)} == rates
+    assert rates["direct plans, live (non-ETF)"] == (1, 3)
+    assert rates["active equity share classes with a benchmark"] == (2, 2)
 
 
 def test_unmapped_amfi_label_fails_the_build(built):

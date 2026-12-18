@@ -1,6 +1,6 @@
 # Status
 
-*Last updated: 17 Dec 2026*
+*Last updated: 18 Dec 2026*
 
 ## Done
 - Stage 1: idea chosen — FundScope first, then NyayaLens
@@ -19,25 +19,35 @@
   59 tests passing. Details and caveats in DATA_PROFILE.md (P3 section).
   Fixed on the way: deleting the 1.2 GB `funds.db` now retries when Windows reports it locked (WinError 32 on one laptop run), then warns instead of crashing.
 
-- **P4 — dbt warehouse (built and tested 17 Dec; laptop run pending):** `fundscope build` runs `dbt build` on the ingest output — 1 seed, 6 staging views, 6 core tables (`dim_date`, `dim_amc`, `dim_category`, `dim_scheme`, `fact_nav_daily`, `fact_ter_monthly`), 2 audit tables, **67 data tests, all passing** on the full data (~75 s, 37.5 M NAV rows, warehouse ≈ 550 MB). Row counts print after every build. New: `--select`, `--docs`. 70 pytest tests, including a real dbt build on fixture data that now runs in CI. Findings in DATA_PROFILE.md (P4 section).
+- **P4 — dbt warehouse (done 17 Dec; laptop build and push `bd55026` done):** `fundscope build` runs `dbt build` on the ingest output — 1 seed, 6 staging views, 6 core tables (`dim_date`, `dim_amc`, `dim_category`, `dim_scheme`, `fact_nav_daily`, `fact_ter_monthly`), 2 audit tables, **67 data tests, all passing** on the full data (~75 s, 37.5 M NAV rows, warehouse ≈ 550 MB). Row counts print after every build. New: `--select`, `--docs`. 70 pytest tests, including a real dbt build on fixture data that now runs in CI. Findings in DATA_PROFILE.md (P4 section).
+
+- **P5 — Matching (done 18 Dec; laptop run matched the test run exactly — 74 tests, every match rate identical):** new `models/intermediate/` layer, 8 tables, +41 data tests (108 in all), ~15 s extra build time. 74 pytest tests.
+  - **Twins** — `int_twin_candidates` → `int_twin_pairs`: same AMC + fund name + compatible option, then the NAVs decide (two share classes of one portfolio move together every day). **97.5 %** of live direct plans paired (94.5 % of closed); 94 % NAV-confirmed; strictly one-to-one. 11 hand-checked pairs in a seed must always match.
+  - **TER → schemes** — `int_ter_fund_links` rebuilds each fund's chain of renames (NSDL code from Apr 2026, name + TER before), then `int_ter_matched` gives every share class its own monthly TER: **96.6 %** of 2023-25 fund-months matched (was ~70 % on exact names), 99.3 % of 2026.
+  - **Benchmarks** — `index_catalog` + `benchmark_rules` seeds → `int_benchmark_funds` → `int_benchmark_map`: every active equity share class in a covered category has an index-fund benchmark (category index, sector index, or Nifty 500 for other themes).
+  - **Category + closure** — `int_scheme_enriched`: 599 of 1,381 legacy "Growth" funds get a category from their names; closed schemes split into matured / share class closed / merged or wound up / segregated portfolio.
+  - **[RL] proxies** — `int_proxy_assets`: 16 groups (gold, silver, gilt, 10-year gilt, US, global, 10 sectors), one representative series each.
+  - `fundscope build` now also prints the match rates (`audit.audit_match_rates`). Details in DATA_PROFILE.md (P5).
 
 ## Waiting on Aryan
-- Run P4 on the laptop: `pip install -e ".[dev,dbt]"`, `pytest -q`, `fundscope build` (expect `PASS=82 WARN=0 ERROR=0`)
-- Commit and push `P4: dbt warehouse`; check CI is green (it now installs dbt, so the first run takes a minute longer)
+- Commit and push `P5: matching (twins, TER links, benchmarks, proxies)`; check CI is green
 
 ## Next
-- **P5 — Matching** (BLUEPRINT.md §9): `int_twin_pairs` (direct ↔ regular on `fund_key` + AMC), `int_benchmark_map`, `int_ter_matched` (TER `fund_key` → schemes), [RL] proxy tags; tell merged from matured among `closed` schemes; equity funds with only the legacy "Growth" label
+- **P6 — Returns engine** (BLUEPRINT.md §9): daily returns, rolling CAGR, SIP + XIRR, unit-tested against hand calculations. Decide how returns treat flagged large moves and IDCW share classes (use growth options for findings).
 
 ## Open questions carried forward
-- 1,381 equity funds closed before 2018 only have AMFI's old "Growth" label (no large/mid/small). P5: infer sub-category from names (Bluechip, Top 100, Midcap…) or keep them out of category-level findings and say so.
+- **Benchmark history is short outside Large Cap (P7).** Index funds for Midcap 150, Smallcap 250 and Nifty 500 only start in Sep 2019 (LargeMidcap 250 Dec 2021, Multicap Aug 2024, most sector indices 2022-24). Large Cap has 2006 onwards. So 5- and 10-year "beat the benchmark" windows exist only for Large Cap. Options for P7: accept and say so; splice the Nifty 50 fund in as a broad-market proxy before 2019 (flagged); or add official NSE index (TRI) history if a source with permissive terms exists.
+- 782 legacy "Growth" funds have names that say nothing about size (closed-ended series, "Opportunities", "Equity Fund"): they stay out of category findings (`category_source = unknown_legacy`) but stay in fund-level counts.
 - 1,594 schemes have no option in their name (mostly closed FMPs and ETFs; 397 are open-ended active funds). P6: treat a fund's only share class as growth-like, and detect IDCW payouts from NAV drops.
-- TER is per fund (Regular and Direct columns), not per scheme code: P5 matches it by fund name (preview: 2,178 of 2,209 December names match exactly).
+- 1,885 TER fund-months (3.4 % of 2023-25) remain unmatched — mostly old names whose rename changed the TER by more than 0.15 points the same month. Finding 4 uses matched rows only; say so.
+- 146 NAV-confirmed twins have direct trailing regular by over 0.5 %/yr (`direct_lags_regular`) — impossible for true twins over long windows; review in P6 when returns exist (likely IDCW payouts in the first 400 days).
 - TER history only starts April 2023, and SEBI changed what "Total TER" includes in April 2026 (average direct TER 0.46 % → 0.62 % overnight). Finding 4 must compare within one layout.
 
 ## Blockers
 - None
 
 ## Notes
+- Claude tests builds in its own sandbox on a copy of the warehouse; your `fundscope.duckdb` is only changed by your own `fundscope build`.
 - An empty `data/` folder exists in the project (git-ignored, harmless).
 - `transform/target/` and `transform/logs/` were first written by Claude's test run (git-ignored); the laptop's first `fundscope build` simply re-parses and overwrites them.
 - dbt-duckdb keeps its DuckDB connection open until the process ends; `transform.py` closes it after each run. If a build ever says the file is locked, close any notebook or DB tool that has `fundscope.duckdb` open.

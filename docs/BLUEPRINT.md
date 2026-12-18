@@ -101,9 +101,11 @@ FundScope/
 - `fact_flows_monthly` — category net flows; scheme AUM where available
 
 **Bridges / maps**
-- `int_twin_pairs` — each direct plan matched to its regular twin
-- `int_benchmark_map` — each active category mapped to its index-fund benchmark (e.g. Large Cap → a Nifty 50 index fund, direct growth)
-- **[RL]** `int_proxy_assets` — gold, gilt, sector and international funds tagged for the Risk Lab
+- `int_twin_pairs` — each direct plan matched to its regular twin, one-to-one, chosen on NAV evidence (`int_twin_candidates`)
+- `int_benchmark_map` — each active equity share class mapped to an index-fund benchmark (category index, sector index or Nifty 500), via `int_benchmark_funds` and the `index_catalog` / `benchmark_rules` seeds
+- `int_ter_matched` — monthly TER per scheme code, through `int_ter_fund_links` (TER names chained across renames)
+- `int_scheme_enriched` — category for findings (legacy funds inferred from names) and `closure_type`
+- **[RL]** `int_proxy_assets` — gold, silver, gilt, sector and international funds tagged for the Risk Lab
 
 **Marts (findings)**
 - `mart_rolling_returns` — 1/3/5/10-year rolling CAGR per scheme
@@ -145,7 +147,7 @@ FundScope/
 - Every scheme in `fact_nav_daily` has exactly one `dim_scheme` row, and every AMFI label is in `category_map`
 - Row counts logged at every stage, so any drop is visible
 
-*Status: all of these run in `dbt build` from P4, except the twin and benchmark checks, which arrive with those models in P5.*
+*Status: all of these run in `dbt build` (twin and benchmark checks since P5, plus a hand-checked twin seed and minimum match-rate tests).*
 
 ---
 

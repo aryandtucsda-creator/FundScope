@@ -17,6 +17,14 @@
     ('3 core',    'dim_scheme',             ref('dim_scheme'),                    'scheme_code'),
     ('3 core',    'fact_nav_daily',         ref('fact_nav_daily'),                'scheme_code'),
     ('3 core',    'fact_ter_monthly',       ref('fact_ter_monthly'),              'null'),
+    ('4 interm',  'int_scheme_enriched',    ref('int_scheme_enriched'),           'scheme_code'),
+    ('4 interm',  'int_twin_candidates',    ref('int_twin_candidates'),           'direct_code'),
+    ('4 interm',  'int_twin_pairs',         ref('int_twin_pairs'),                'direct_code'),
+    ('4 interm',  'int_ter_fund_links',     ref('int_ter_fund_links'),            'null'),
+    ('4 interm',  'int_ter_matched',        ref('int_ter_matched'),               'scheme_code'),
+    ('4 interm',  'int_benchmark_funds',    ref('int_benchmark_funds'),           'direct_code'),
+    ('4 interm',  'int_benchmark_map',      ref('int_benchmark_map'),             'scheme_code'),
+    ('4 interm',  'int_proxy_assets',       ref('int_proxy_assets'),              'scheme_code'),
 ] %}
 
 {% for layer, name, relation, scheme_col in layers %}

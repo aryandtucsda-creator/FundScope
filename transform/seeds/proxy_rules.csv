@@ -1,0 +1,17 @@
+priority,proxy_group,asset_type,pattern,exclude_pattern,asset_classes
+1,gold,commodity,gold,silver|gold miners|mining,Commodity|Debt|Equity|Hybrid
+2,silver,commodity,silver,gold,Commodity|Debt|Equity|Hybrid
+3,gilt_10y,rates,10 ?y(ea)?r|constant maturity|constant duration|10 year,sdl|crisil|ibx|state,Debt
+4,gilt,rates,gilt|g-sec|government securities|gsec,sdl|crisil|ibx|state|10 ?y(ea)?r|constant,Debt
+5,international_us,international,nasdaq|s&p 500|\bus\b|u\.s\.|usa|american|fang|wall street,,Equity
+6,international_global,international,international|global|world|overseas|emerging market|asia|china|japan|europe|hang seng|taiwan|developed market,gold|silver,Equity
+7,sector_banking_financial,sector,bank|financ|bfsi,,Equity
+8,sector_it,sector,technology|digital|\bit\b|internet,,Equity
+9,sector_healthcare,sector,pharma|health,,Equity
+10,sector_auto,sector,\bauto|mobility|transport,,Equity
+11,sector_metal,sector,metal|steel|commodit,,Equity
+12,sector_energy,sector,energy|power|oil|natural resource,,Equity
+13,sector_consumption,sector,consum|fmcg,,Equity
+14,sector_infrastructure,sector,infra,,Equity
+15,sector_realty,sector,realty|real estate|housing,,Equity
+16,sector_psu,sector,\bpsu|cpse|public sector,bank,Equity

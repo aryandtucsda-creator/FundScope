@@ -1,7 +1,8 @@
 """Build the DuckDB warehouse by running the dbt project in transform/ (P4).
 
 `fundscope build` = check the inputs exist -> point dbt at them -> `dbt build` (seeds,
-models and data tests in dependency order) -> print row counts from audit_row_counts.
+models and data tests in dependency order) -> print row counts from audit_row_counts
+and the P5 match rates from audit_match_rates.
 dbt runs in this Python process through its programmatic API (dbtRunner), so the
 command works the same on Windows, in CI and in the nightly job.
 """
@@ -158,6 +159,27 @@ def _log_counts(warehouse: Path) -> None:
         log.info("  %-10s %-24s %14s %10s", layer, model, f"{n_rows:,}", schemes)
 
 
+def match_rates(warehouse: Path) -> list[tuple[str, str, int, int]]:
+    import duckdb
+
+    with duckdb.connect(str(warehouse), read_only=True) as con:
+        return con.sql(
+            "select area, measure, matched, eligible from audit.audit_match_rates"
+        ).fetchall()
+
+
+def _log_match_rates(warehouse: Path) -> None:
+    try:
+        rows = match_rates(warehouse)
+    except Exception as exc:  # a report, not part of the build
+        log.warning("could not read audit.audit_match_rates: %s", exc)
+        return
+    log.info("Match rates (audit.audit_match_rates):")
+    for area, measure, matched, eligible in rows:
+        share = f"{100 * matched / eligible:5.1f} %" if eligible else "    -  "
+        log.info("  %-10s %s  %s of %s  %s", area, share, f"{matched:,}", f"{eligible:,}", measure)
+
+
 def run(
     settings: Settings,
     *,
@@ -192,3 +214,4 @@ def run(
 
     if not select:
         _log_counts(settings.warehouse_path)
+        _log_match_rates(settings.warehouse_path)

@@ -1,0 +1,16 @@
+index_name,include_pattern,exclude_pattern,note
+Nifty 50,nifty 50 index|nifty 50 plan|nifty fifty,next|equal|value|momentum|quality|alpha|arbitrage|elss|tax|shariah|low vol|50:50|ratio|ex bank,Large Cap benchmark; index funds since 2002 (direct plans from Jan 2013)
+Nifty 100,nifty 100 index,equal|quality|low vol|alpha|esg|momentum,alternative Large Cap benchmark
+Nifty LargeMidcap 250,large ?midcap 250,elss|tax|momentum|quality,Large & Mid Cap benchmark; index funds since Dec 2021
+Nifty Midcap 150,midcap 150 index,quality|momentum|alpha|value,Mid Cap benchmark; index funds since Sep 2019
+Nifty Smallcap 250,smallcap 250 index,quality|momentum|value,Small Cap benchmark; index funds since Sep 2019
+Nifty 500,nifty 500 index,value|momentum|quality|multicap|equal|low vol|shariah,broad market; index funds since Sep 2019
+Nifty 500 Multicap 50:25:25,multicap 50:25:25,momentum|quality,Multi Cap benchmark; index funds since Aug 2024
+Nifty Financial Services,nifty financial services index,ex-bank|ex bank|midsmall,banking and financial services funds
+Nifty Bank,nifty bank index,private|psu,banking funds
+Nifty IT,nifty it index|information technology index,,technology funds
+Nifty Pharma,nifty pharma index,,pharma and healthcare funds
+Nifty Healthcare,healthcare index,midsmall|world,healthcare funds
+Nifty India Consumption,india consumption index,midsmall|new age,consumption funds
+BSE India Infrastructure,india infrastructure index,,infrastructure funds
+Nifty Auto,nifty auto index,ev ,auto and mobility funds

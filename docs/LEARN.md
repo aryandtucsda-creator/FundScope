@@ -69,3 +69,20 @@ Concepts used in each milestone, so later study is targeted. Format: **concept**
 - **Running dbt from Python (dbtRunner)** — `transform.py` — the same as the `dbt` command but returns a result object; needed so one CLI drives the whole pipeline
 - **DuckDB memory limit and spilling** — `profiles.yml` — DuckDB writes intermediate results to disk when a query exceeds `memory_limit`; the full build ran in a 1.2 GB cap
 - **Integration test on fixture data** — `tests/test_transform.py` — tiny hand-made Parquet files shaped like the real ones, a real `dbt build`, then asserts on the warehouse; catches SQL bugs that unit tests can't
+
+## P5 — Matching
+- **Entity resolution (record linkage)** — `int_twin_candidates`, `int_ter_fund_links` — deciding when two records are the same real thing; standard shape: *block* (cheap filter: same AMC) → *compare* (similarity features) → *decide* (rules or a model) → *evaluate* (spot checks, match rates)
+- **Blocking** — joining only within the same AMC (and option) — turns millions of possible pairs into ~17k candidates; the main trick that makes matching fast
+- **String similarity (Jaro–Winkler)** — fuzzy names, TER renames — 0–1 score that rewards a shared prefix (good for names that start with the fund house); alternatives: Levenshtein, token-set ratio, TF-IDF cosine
+- **Behavioural evidence beats names** — daily-return tracking — two share classes of one portfolio move together every day; using what the data *does* rather than what it's *called* is the strongest signal in matching
+- **Log returns** — `ln(NAV_t) − ln(NAV_t−1)` — add across days, so a ratio of NAVs becomes a difference; used for tracking and drift
+- **One-to-one assignment** — mutual first choice in two rounds — a cheap stand-in for the Hungarian algorithm (optimal assignment); good enough when most entities have one clear match
+- **Precision vs recall** — the FMP series bug: loosening rules raised recall but paired wrong funds; tightening the tolerance to 0.05 % lost true twins (NAV rounding). Pick the rule that fixes the specific false positive
+- **Recursive CTEs** — `with recursive` in `int_ter_fund_links` — follow a chain (old name → newer name → newest) of unknown length in SQL
+- **Seeds as configuration** — `index_catalog`, `benchmark_rules`, `legacy_category_rules`, `proxy_rules` — judgement calls in CSV: readable, diffable, tested
+- **Benchmarks and SEBI categories** — `int_benchmark_map` — each SEBI equity category has a natural index (Large Cap → Nifty 50/100, Mid → Midcap 150, Small → Smallcap 250); SEBI requires funds to report against a TRI (total return index)
+- **Total return vs price index** — why an index *fund* is the benchmark here — a fund's NAV includes reinvested dividends like a TRI, so fund-vs-index-fund is fair; a price index would flatter active funds
+- **Survivorship bias, part 2** — `closure_type` — matured, merged and wound-up funds must stay in the denominator for the windows they existed; knowing *why* they closed lets findings say which closures were failures
+- **SCD and renames** — TER chain — a "slowly changing" name breaks joins on names; stable identifiers (NSDL code) or reconstructed chains fix it
+- **Regex with word boundaries** — `\b(it)\b` vs plain `it` — without boundaries "it" matches "equity"; also stripping the fund house name (`fund_label`) before name rules
+- **Data-quality gates as tests** — `assert_live_direct_twin_rate`, `assert_ter_match_rate` — a match rate falling below a floor fails the build: catches a broken release or a regression in matching

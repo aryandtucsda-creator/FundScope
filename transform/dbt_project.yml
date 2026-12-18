@@ -1,8 +1,9 @@
 # FundScope warehouse (P4). Run it with `fundscope build`, which sets the paths below.
 # Layers: seeds + sources -> staging (views, cleaned) -> marts/core (dims + facts, tables)
-#         -> audit (row counts, review lists). P5 adds models/intermediate.
+#         -> intermediate (matching: twins, TER links, benchmarks, proxies; P5)
+#         -> audit (row counts, match rates, review lists).
 name: fundscope
-version: "0.4.0"
+version: "0.5.0"
 config-version: 2
 profile: fundscope
 
@@ -26,6 +27,24 @@ vars:
   # A day is a trading day if at least this share of the surrounding month's peak number
   # of open-ended equity schemes published a NAV (liquid funds publish on weekends too).
   trading_day_min_share: 0.5
+  # Direct-regular twins (P5): compare daily returns over the first `twin_window_days`
+  # of shared history. Two share classes of one portfolio move together every day;
+  # a day "tracks" when the two daily returns differ by less than `twin_tracking_tolerance`
+  # (0.2 %: a TER gap is ~0.005 % a day, but NAVs printed to 2 decimals near Rs 10 add
+  # ~0.05 % of rounding noise. Debt NAVs barely move, so this test alone cannot separate
+  # two debt funds of one fund house: fuzzy matches also need the same series tokens).
+  twin_window_days: 400
+  twin_min_common_days: 20
+  twin_tracking_tolerance: 0.002
+  twin_min_tracking_share: 0.9
+  # Fuzzy twin names: Jaro-Winkler similarity floor, and how far apart the two AMFI
+  # scheme codes may be (twins are registered together, so their codes sit close).
+  twin_fuzzy_min_similarity: 0.9
+  twin_fuzzy_max_code_gap: 60
+  # TER renames: name similarity floor, and the largest TER change (percentage points)
+  # allowed between a fund's last row under its old name and its first under the new one.
+  ter_rename_min_similarity: 0.8
+  ter_rename_max_ter_change: 0.15
 
 seeds:
   fundscope:
@@ -40,6 +59,9 @@ models:
       +materialized: table
       core:
         +schema: core
+    intermediate:
+      +materialized: table
+      +schema: intermediate
     audit:
       +materialized: table
       +schema: audit
