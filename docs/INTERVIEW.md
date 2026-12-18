@@ -86,3 +86,23 @@ The index fund an investor could actually have bought instead: Nifty 50 for Larg
 
 **Q: What did you do with funds that closed?**
 Classified why they closed: matured (closed-ended plans), share class closed while the fund lives on (SEBI's 2018 one-plan rule), segregated portfolio, or merged or wound up. The data can't separate a merger from a wind-up — there are no AUM or merger records — and both count the same for survivorship bias, so they share a label. All of them stay in the denominator for the years they existed.
+
+## P6 — Returns engine
+
+**Q: How do you compute a fund's returns when the NAV data has errors?**
+I don't delete large moves blindly, because most of them are real: the silver crash of January 2026, the 2009 election-day rally, debt funds writing down DHFL bonds. I looked at the flagged rows and found three kinds of artefact. A one-day spike that reverses the next day is a bad print, so I drop that NAV. A move of exactly ×10 or ×100 is a face-value change or an ETF unit split, so I take out the power of ten and keep the rest of that day's move. And a diversified equity fund that moved more than 20 % away from the whole market on the same day is a data error — the market's best day since 2006 was about +18 %. That fixes 312 of 16.5 million daily steps. Everything else stays, and a review table lists every fix.
+
+**Q: What's the difference between CAGR and XIRR, and when do you use each?**
+CAGR is for one lump sum: the steady yearly rate from a start value to an end value. XIRR is for many dated cash flows, like a monthly SIP, where each instalment is invested for a different length of time: it's the rate that makes the present value of all the flows zero. CAGR is time-weighted — it measures the fund. XIRR is money-weighted — it measures the investor's experience. Rolling returns use CAGR; the regular-versus-direct SIP comparison uses XIRR and the rupee value.
+
+**Q: How do you solve for XIRR?**
+There's no formula, so it's root-finding. Newton's method uses the slope of the NPV curve and usually converges in five or six steps, but it can jump out of range from a bad starting guess, so I fall back to bisection, which can't fail once the root is bracketed. For 27,000 SIPs at once I vectorised Newton with numpy — one step for every series together, using bincount to sum each series' terms — and bisect only the few series that don't settle. It runs as a dbt Python model, so the SQL pipeline and the tests use the same function.
+
+**Q: How do you know your return numbers are right?**
+Three layers. Unit tests against hand calculations — 100 to 200 in three years is 26 %, and Microsoft's documented XIRR example gives 37.34 %. Then two independent implementations: Python reference functions and SQL models, which must agree — in CI on fixture data, and on the full data 18,247 rolling windows and 485 SIPs matched to 15 decimal places. And sanity checks against what's known: a Nifty 50 index fund at about 13 % a year over ten years, a liquid fund at 6–7 %.
+
+**Q: Why month-end rolling returns rather than daily?**
+It's the convention in factsheets and SPIVA-style studies, it's 20 times fewer rows, and it handles dead funds cleanly: a month-end price must be at most a week old, so a fund that stopped publishing on the 10th gets no price on the 31st. Every window starting at every month end gets a row, so a fund's record doesn't depend on the date you look at it.
+
+**Q: Tell me about a bug you found in this part.**
+My outlier rule compared each fund's move with the market's move that day. A fund whose previous NAV was seven days earlier showed +25 %, and the rule flagged it — but its step spanned 18 May 2009, when the market jumped 17 % in a day. Comparing a 7-day move with a 1-day move was the bug. I turned the market's daily median into a running index and compared each fund with the market's move over exactly the same span, using as-of joins. A second one: two builds disagreed by one fund, because `arg_max` breaks ties arbitrarily; a full `row_number()` ordering made the build deterministic.

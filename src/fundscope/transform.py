@@ -2,7 +2,7 @@
 
 `fundscope build` = check the inputs exist -> point dbt at them -> `dbt build` (seeds,
 models and data tests in dependency order) -> print row counts from audit_row_counts
-and the P5 match rates from audit_match_rates.
+and the P5 match rates and P6 return coverage from audit_match_rates.
 dbt runs in this Python process through its programmatic API (dbtRunner), so the
 command works the same on Windows, in CI and in the nightly job.
 """
@@ -164,7 +164,9 @@ def match_rates(warehouse: Path) -> list[tuple[str, str, int, int]]:
 
     with duckdb.connect(str(warehouse), read_only=True) as con:
         return con.sql(
-            "select area, measure, matched, eligible from audit.audit_match_rates"
+            "select area, measure, matched, eligible from audit.audit_match_rates "
+            "order by list_position(['twins', 'ter', 'benchmark', 'category', 'returns'], area), "
+            "measure"
         ).fetchall()
 
 
@@ -176,7 +178,13 @@ def _log_match_rates(warehouse: Path) -> None:
         return
     log.info("Match rates (audit.audit_match_rates):")
     for area, measure, matched, eligible in rows:
-        share = f"{100 * matched / eligible:5.1f} %" if eligible else "    -  "
+        pct = 100 * matched / eligible if eligible else None
+        if pct is None:
+            share = "    -  "
+        elif 0 < pct < 0.1:
+            share = f"{pct:5.3f} %"  # the screening touches ~0.002 % of NAV steps
+        else:
+            share = f"{pct:5.1f} %"
         log.info("  %-10s %s  %s of %s  %s", area, share, f"{matched:,}", f"{eligible:,}", measure)
 
 

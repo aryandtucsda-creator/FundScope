@@ -25,6 +25,12 @@
     ('4 interm',  'int_benchmark_funds',    ref('int_benchmark_funds'),           'direct_code'),
     ('4 interm',  'int_benchmark_map',      ref('int_benchmark_map'),             'scheme_code'),
     ('4 interm',  'int_proxy_assets',       ref('int_proxy_assets'),              'scheme_code'),
+    ('5 returns', 'fact_return_daily',      ref('fact_return_daily'),             'scheme_code'),
+    ('5 returns', 'dim_return_basis',       ref('dim_return_basis'),              'scheme_code'),
+    ('5 returns', 'fact_nav_monthly',       ref('fact_nav_monthly'),              'scheme_code'),
+    ('5 returns', 'mart_rolling_returns',   ref('mart_rolling_returns'),          'scheme_code'),
+    ('5 returns', 'fact_sip_cashflows',     ref('fact_sip_cashflows'),            'scheme_code'),
+    ('5 returns', 'mart_sip_returns',       ref('mart_sip_returns'),              'scheme_code'),
 ] %}
 
 {% for layer, name, relation, scheme_col in layers %}

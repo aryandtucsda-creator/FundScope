@@ -1,4 +1,5 @@
--- P5 match rates in one table; `fundscope build` prints it after the row counts.
+-- P5 match rates and P6 return coverage in one table; `fundscope build` prints it after
+-- the row counts.
 -- share = matched / eligible. Each line says what "eligible" means.
 with dim as (
     select * from {{ ref('dim_scheme') }}
@@ -36,6 +37,14 @@ bench as (
 
 legacy as (
     select * from {{ ref('int_scheme_enriched') }} where amfi_category = 'Equity - Legacy Growth'
+),
+
+basis as (
+    select * from {{ ref('dim_return_basis') }}
+),
+
+steps as (
+    select anomaly from {{ ref('fact_return_daily') }} where log_return is not null or not in_series
 )
 
 select 'twins' as area, 'direct plans, live (non-ETF)' as measure,
@@ -72,3 +81,15 @@ union all
 select 'category', 'legacy "Growth" equity funds given a category from their name',
        count(*) filter (where category_source = 'inferred_from_name'), count(*)
 from legacy
+union all
+select 'returns', 'growth-like share classes whose returns are a total return',
+       count(*) filter (where is_total_return), count(*)
+from basis
+union all
+select 'returns', 'unknown-option classes checked against a growth sibling',
+       count(*) filter (where sibling_code is not null), count(*) filter (where option_group = 'unknown')
+from basis
+union all
+select 'returns', 'NAV steps fixed by screening (dropped, rebased or zeroed)',
+       count(*) filter (where anomaly in ('bad_nav', 'rebase', 'equity_outlier')), count(*)
+from steps

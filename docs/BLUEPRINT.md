@@ -107,8 +107,14 @@ FundScope/
 - `int_scheme_enriched` — category for findings (legacy funds inferred from names) and `closure_type`
 - **[RL]** `int_proxy_assets` — gold, silver, gilt, sector and international funds tagged for the Risk Lab
 
+**Returns layer (P6, schema `returns`)** — growth-like share classes only (option growth or unknown)
+- `fact_return_daily` — screened daily log returns and a total-return index `adj_nav` (bad NAVs dropped, rebases and splits taken out, impossible equity moves zeroed)
+- `dim_return_basis` — per class: total return or `payout_suspected` (unknown-option classes checked against a growth sibling), plus screening counts
+- `fact_nav_monthly` — month-end price (last NAV ≤ month end, ≤ 7 days old) and SIP price (first NAV ≥ the 1st) per class and month
+- `fact_sip_cashflows` → `mart_sip_returns` — trailing 1/3/5/10-year ₹10,000 SIPs; XIRR in a dbt Python model
+
 **Marts (findings)**
-- `mart_rolling_returns` — 1/3/5/10-year rolling CAGR per scheme
+- `mart_rolling_returns` — 1/3/5/10-year rolling CAGR per share class, every month-end start (P6)
 - `mart_active_vs_passive` — % beating benchmark by category and window, with and without closed funds
 - `mart_regular_cost` — ₹ gap on a ₹10,000 SIP, by fund and category
 - `mart_risk_metrics` — alpha, beta, Sharpe, Sortino, max drawdown
@@ -122,9 +128,9 @@ FundScope/
 
 | Metric | Method |
 |---|---|
-| Daily return | NAV(t) / NAV(t−1) − 1, only across consecutive trading days |
-| Rolling CAGR | (NAV_end / NAV_start)^(1/years) − 1, for every start date |
-| SIP value / XIRR | Simulate monthly ₹10,000 purchases; solve for the rate that sets cash-flow NPV to zero |
+| Daily return | ln(NAV(t) / NAV(t−1)) between consecutive NAVs, after screening (bad NAV, rebase, equity outlier); compounded into `adj_nav` |
+| Rolling CAGR | (end / start)^(365 / days) − 1 on a month-end grid, for every start month; both prices ≤ 7 days old |
+| SIP value / XIRR | ₹10,000 at the first NAV on/after the 1st of each month, valued at the month-end price; XIRR by Newton + bisection (365-day year, as Excel) |
 | Beat the benchmark | Fund's rolling CAGR > index fund's over the same window |
 | Survivorship | Closed and merged funds stay in the denominator for the windows they existed |
 | Regular-plan cost | SIP value (direct) − SIP value (regular) for the same fund |
@@ -146,8 +152,10 @@ FundScope/
 - Every active fund in a covered category has a benchmark
 - Every scheme in `fact_nav_daily` has exactly one `dim_scheme` row, and every AMFI label is in `category_map`
 - Row counts logged at every stage, so any drop is visible
+- Every growth-like NAV row reaches `fact_return_daily`; `adj_nav` equals the NAV until the first fix; fixes stay rare (P6)
+- Rolling and SIP marts agree with the Python reference functions (pytest on fixtures in CI)
 
-*Status: all of these run in `dbt build` (twin and benchmark checks since P5, plus a hand-checked twin seed and minimum match-rate tests).*
+*Status: all of these run in `dbt build` (twin and benchmark checks since P5, plus a hand-checked twin seed and minimum match-rate tests; returns checks since P6).*
 
 ---
 

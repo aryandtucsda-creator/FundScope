@@ -5,3 +5,7 @@ models:
     description: Rows and distinct schemes at every layer, refreshed on every build.
   - name: qa_nav_large_moves
     description: Day-on-day NAV moves above var large_move_threshold, for review in P6.
+  - name: qa_return_anomalies
+    description: Every NAV step the returns screening dropped (bad_nav), rebased, zeroed (equity_outlier) or labelled (after_gap), with the market's move over the same span.
+  - name: audit_match_rates
+    description: P5 match rates and P6 return coverage, printed by `fundscope build`.

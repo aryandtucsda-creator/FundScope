@@ -3,10 +3,15 @@
 The integration test writes a few hundred rows shaped exactly like the ingest outputs,
 runs the real dbt project against them, and checks the warehouse. It needs dbt-duckdb
 (the `dbt` extra) and takes about half a minute; without dbt it is skipped.
+
+P6 adds a gold ETF with a 1:10 unit split and a one-day bad NAV, and a gold FoF with a
+growth class and a monthly-payout class of unknown option, so every returns rule runs.
+The returns models are then checked against the Python reference (fundscope.metrics).
 """
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import duckdb
@@ -16,6 +21,8 @@ from fundscope import cli
 from fundscope import transform as tr
 from fundscope.cli import main
 from fundscope.config import PROJECT_ROOT, Settings
+from fundscope.metrics import returns as rt
+from fundscope.metrics import xirr as xr
 
 START, END = "2025-01-01", "2025-03-31"
 HOLIDAY = "2025-02-26"  # Mahashivratri: market shut, equity funds publish no NAV
@@ -60,6 +67,20 @@ def write_fixtures(data: Path) -> None:
         union all  -- Nifty 50 index fund: the Large Cap benchmark (P5)
         select 401, strftime(d, '%Y-%m-%d'), 100 + 0.1 * row_number() over (order by d), null
         from ({_days(WEEKDAYS)})
+        union all  -- gold ETF (P6): 1:10 unit split on 10 Feb, a bad NAV (x1.5) on 12 Mar
+        select 501, strftime(d, '%Y-%m-%d'),
+               (80 + 0.05 * row_number() over (order by d))
+               * (case when d >= date '2025-02-10' then 0.1 else 1 end)
+               * (case when d = date '2025-03-12' then 1.5 else 1 end), null
+        from ({_days(WEEKDAYS)})
+        union all  -- gold FoF, growth class (P6)
+        select 503, strftime(d, '%Y-%m-%d'), 20 + 0.01 * row_number() over (order by d), null
+        from ({_days(WEEKDAYS)})
+        union all  -- the same FoF's payout class (option unknown): pays 2 % each month start
+        select 504, strftime(d, '%Y-%m-%d'),
+               (20 + 0.01 * row_number() over (order by d))
+               * power(0.98, month(d) - 1), null
+        from ({_days(WEEKDAYS)})
     """
     copy(nav, "raw/nav_archive/nav.parquet")
 
@@ -71,6 +92,9 @@ def write_fixtures(data: Path) -> None:
             (201, 'Axis Liquid Fund - Direct Plan - Growth'),
             (301, 'Axis FMP Series 1 - Growth'),
             (401, 'Axis Nifty 50 Index Fund - Direct Plan - Growth'),
+            (501, 'Axis Gold ETF'),
+            (503, 'Axis Gold Fund - Growth'),
+            (504, 'Axis Gold Fund'),
             (999, 'Axis New Fund - Growth')
         ) t(scheme_code, scheme_name)""",
         "raw/nav_archive/schemes.parquet",
@@ -137,12 +161,14 @@ def write_fixtures(data: Path) -> None:
         select scheme_code::bigint scheme_code, scheme_name, fund_name,
                'Axis Mutual Fund' amc, structure, section amfi_section, era label_era,
                asset_class, category, vehicle, plan, 'name' plan_source,
-               'growth' "option", 'growth' option_group, null::varchar idcw_frequency,
+               opt "option", opt option_group,
+               null::varchar idcw_frequency,
                'name' option_source, null::varchar legacy_class,
                null::varchar isin_growth_payout, null::varchar isin_reinvest,
                first_nav::date first_seen, last_nav::date last_seen, 1::bigint n_labels,
                first_nav::date first_nav_date, last_nav::date last_nav_date,
                n_navs::bigint n_navs, 2::bigint n_share_classes
+        from (select *, case when scheme_code in (501, 504) then 'unknown' else 'growth' end opt
         from (values
             (101, 'Axis Large Cap Fund - Direct Plan - Growth', 'Axis Large Cap Fund',
              'Open', 'Equity Scheme - Large Cap Fund', 'sebi2017', 'Equity', 'Large Cap',
@@ -159,11 +185,20 @@ def write_fixtures(data: Path) -> None:
             (401, 'Axis Nifty 50 Index Fund - Direct Plan - Growth', 'Axis Nifty 50 Index Fund',
              'Open', 'Other Scheme - Index Funds', 'sebi2017', 'Equity', 'Index Fund',
              'index', 'direct', '2025-01-01', '2025-03-31', 63),
+            (501, 'Axis Gold ETF', 'Axis Gold ETF',
+             'Open', 'Other Scheme - Gold ETF', 'sebi2017', 'Commodity', 'ETF - Gold',
+             'etf', 'regular', '2025-01-01', '2025-03-31', 63),
+            (503, 'Axis Gold Fund - Growth', 'Axis Gold Fund',
+             'Open', 'Other Scheme - FoF Domestic', 'sebi2017', 'Commodity', 'FoF - Domestic',
+             'fof', 'regular', '2025-01-01', '2025-03-31', 63),
+            (504, 'Axis Gold Fund', 'Axis Gold Fund',
+             'Open', 'Other Scheme - FoF Domestic', 'sebi2017', 'Commodity', 'FoF - Domestic',
+             'fof', 'regular', '2025-01-01', '2025-03-31', 63),
             (999, 'Axis New Fund - Growth', 'Axis New Fund',
              'Open', 'Equity Scheme - Large Cap Fund', 'sebi2017', 'Equity', 'Large Cap',
              'active', 'regular', null, null, null)
         ) t(scheme_code, scheme_name, fund_name, structure, section, era, asset_class,
-            category, vehicle, plan, first_nav, last_nav, n_navs)
+            category, vehicle, plan, first_nav, last_nav, n_navs))
     """,
         "interim/scheme_meta.parquet",
     )
@@ -232,8 +267,16 @@ def built(tmp_path_factory):
     tmp = tmp_path_factory.mktemp("wh")
     s = _settings(tmp)
     write_fixtures(s.data_dir)
-    # 1 large move in ~300 rows is far above the real-data limit of 0.1 %
-    dbt_vars = {"large_move_max_share": 0.05}
+    # 1 large move in ~300 rows is far above the real-data limit of 0.1 %. Three months
+    # of data: 1- and 2-month windows, a 30-day sibling overlap, and a "market" of the two
+    # Large Cap classes.
+    dbt_vars = {
+        "large_move_max_share": 0.05,
+        "rolling_window_months": [1, 2],
+        "sip_window_months": [1, 2],
+        "return_sibling_min_days": 30,
+        "return_market_min_funds": 2,
+    }
     tr.run(s, target_path=tmp / "dbt_target", dbt_vars=dbt_vars)
     con = duckdb.connect(str(s.warehouse_path), read_only=True)
     yield s, con, tmp, dbt_vars
@@ -252,10 +295,13 @@ def test_dims_one_row_per_scheme_with_status(built):
         (201, "live"),
         (301, "closed"),
         (401, "live"),
+        (501, "live"),
+        (503, "live"),
+        (504, "live"),
         (999, "no_nav"),
     ]
     assert q(con, "select amc_name, n_schemes, n_live_schemes from core.dim_amc") == [
-        ("Axis Mutual Fund", 6, 4),
+        ("Axis Mutual Fund", 9, 7),
     ]
     # every canonical category in the seed, with its scheme count
     assert q(con, "select n_schemes from core.dim_category where category = 'Large Cap'") == [
@@ -270,9 +316,16 @@ def test_fact_nav_drops_only_the_bad_row_and_flags_the_jump(built):
     assert n_fact == n_raw - 1
     assert q(con, "select nav_raw from staging.stg_nav where not is_valid") == [("#N/A",)]
     assert q(
-        con, "select scheme_code, nav_date::varchar from core.fact_nav_daily where is_large_move"
-    ) == [(102, "2025-03-03")]
-    assert q(con, "select count(*) from audit.qa_nav_large_moves") == [(1,)]
+        con,
+        "select scheme_code, nav_date::varchar from core.fact_nav_daily where is_large_move "
+        "order by 1, 2",
+    ) == [
+        (102, "2025-03-03"),  # the doubling
+        (501, "2025-02-10"),  # the ETF's 1:10 split
+        (501, "2025-03-12"),  # the bad NAV ...
+        (501, "2025-03-13"),  # ... and the return to normal
+    ]
+    assert q(con, "select count(*) from audit.qa_nav_large_moves") == [(4,)]
     # the gap left by the bad row shows up as a 2-day gap, not a missing link
     assert q(
         con,
@@ -330,7 +383,7 @@ def test_row_counts_cover_every_layer(built):
     s, *_ = built
     counts = {model: n for _, model, n, _ in tr.row_counts(s.warehouse_path)}
     assert counts["nav_archive.nav"] == counts["stg_nav"] == counts["fact_nav_daily"] + 1
-    assert counts["dim_scheme"] == counts["interim.scheme_meta"] == 6
+    assert counts["dim_scheme"] == counts["interim.scheme_meta"] == 9
     assert counts["int_twin_pairs"] == 1 and counts["int_benchmark_map"] == 2
 
 
@@ -391,12 +444,157 @@ def test_closure_types_and_match_rates(built):
         201: "live",
         301: "matured",
         401: "live",
+        501: "live",
+        503: "live",
+        504: "live",
         999: "no_nav",
     }
     rates = {m: (a, b) for _, m, a, b in q(con, "select * from audit.audit_match_rates")}
     assert {m: (a, b) for _, m, a, b in tr.match_rates(built[0].warehouse_path)} == rates
     assert rates["direct plans, live (non-ETF)"] == (1, 3)
     assert rates["active equity share classes with a benchmark"] == (2, 2)
+    assert rates["growth-like share classes whose returns are a total return"] == (7, 8)
+
+
+# ---------- P6: returns ----------
+
+
+def _adj_navs(con, code: int):
+    import pandas as pd
+
+    rows = q(
+        con,
+        f"select nav_date, adj_nav from returns.fact_return_daily "
+        f"where in_series and scheme_code = {code} order by 1",
+    )
+    return pd.Series([r[1] for r in rows], index=pd.to_datetime([r[0] for r in rows]))
+
+
+def test_returns_screen_split_spike_and_outlier(built):
+    _, con, *_ = built
+    assert q(
+        con,
+        "select scheme_code, nav_date::varchar, anomaly, in_series "
+        "from returns.fact_return_daily where anomaly is not null order by 1, 2",
+    ) == [
+        (102, "2025-03-03", "equity_outlier", True),  # doubled while the market did not
+        (501, "2025-02-10", "rebase", True),
+        (501, "2025-03-12", "bad_nav", False),  # dropped from the series
+    ]
+    # the split's power of ten is taken out, the rest of the day's move kept: the index
+    # carries on as if no split happened, so it ends at 10x the post-split NAV
+    nav, adj = q(
+        con,
+        "select nav, adj_nav from returns.fact_return_daily "
+        "where scheme_code = 501 and nav_date = '2025-03-31'",
+    )[0]
+    assert adj == pytest.approx(10 * nav, rel=1e-12)
+    # the step after the dropped spike spans it: 11 Mar -> 13 Mar
+    assert q(
+        con,
+        "select prev_nav_date::varchar from returns.fact_return_daily "
+        "where scheme_code = 501 and nav_date = '2025-03-13'",
+    ) == [("2025-03-11",)]
+    # the zeroed doubling: 102's index ends near half its published NAV
+    nav, adj = q(
+        con,
+        "select nav, adj_nav from returns.fact_return_daily "
+        "where scheme_code = 102 and nav_date = '2025-03-31'",
+    )[0]
+    assert adj == pytest.approx(nav / 2, rel=0.002)
+    # untouched classes: the index is the NAV
+    assert q(
+        con,
+        "select max(abs(adj_nav / nav - 1)) from returns.fact_return_daily "
+        "where scheme_code in (101, 201, 401, 503, 504)",
+    )[0][0] == pytest.approx(0, abs=1e-12)
+    assert q(con, "select count(*) from audit.qa_return_anomalies") == [(3,)]
+
+
+def test_return_basis_spots_the_payout_class(built):
+    _, con, *_ = built
+    got = {
+        r[0]: r[1:]
+        for r in q(
+            con,
+            "select scheme_code, return_basis, is_total_return, sibling_code, sibling_drift "
+            "from returns.dim_return_basis",
+        )
+    }
+    assert got[503][:2] == ("growth", True)
+    assert got[501][:3] == ("assumed_growth", True, None)  # an ETF: nothing to compare
+    basis, total, sibling, drift = got[504]
+    assert (basis, total, sibling) == ("payout_suspected", False, 503)
+    # two 2 % payouts in the 89 days from 1 Jan to 31 Mar
+    assert drift == pytest.approx(2 * math.log(0.98) * 365 / 89, rel=1e-9)
+    assert 999 not in got  # no NAVs
+
+
+def test_month_end_and_sip_prices(built):
+    _, con, *_ = built
+    rows = q(
+        con,
+        "select month_start::varchar, sip_nav_date::varchar, has_sip_price, "
+        "price_date::varchar, has_month_end_price "
+        "from returns.fact_nav_monthly where scheme_code = 101 order by 1",
+    )
+    assert rows == [
+        ("2025-01-01", "2025-01-01", True, "2025-01-31", True),
+        ("2025-02-01", "2025-02-03", True, "2025-02-28", True),  # 1 Feb was a Saturday
+        ("2025-03-01", "2025-03-03", True, "2025-03-31", True),
+    ]
+    # the FMP matured on 31 Jan: one month only
+    assert q(con, "select count(*) from returns.fact_nav_monthly where scheme_code = 301") == [(1,)]
+
+
+def test_rolling_returns_match_the_python_reference(built):
+    _, con, *_ = built
+    codes = [r[0] for r in q(con, "select scheme_code from returns.dim_return_basis")]
+    compared = 0
+    for code in codes:
+        prices = _adj_navs(con, code)
+        for months in (1, 2):
+            want = rt.rolling_cagr(prices, months)
+            got = dict(
+                q(
+                    con,
+                    "select start_month, cagr from returns.mart_rolling_returns "
+                    f"where scheme_code = {code} and window_months = {months}",
+                )
+            )
+            assert {d.date() for d in want.index} == set(got), (code, months)
+            for start, row in want.iterrows():
+                assert got[start.date()] == pytest.approx(row["cagr"], rel=1e-9)
+                compared += 1
+    assert compared >= 20
+
+
+def test_sip_returns_match_the_python_reference(built):
+    import pandas as pd
+
+    _, con, *_ = built
+    rows = q(
+        con,
+        "select scheme_code, window_months, end_month, instalments, invested, units, value, "
+        "xirr from returns.mart_sip_returns order by 1, 2",
+    )
+    assert {(r[0], r[1]) for r in rows} >= {(101, 1), (101, 2), (504, 2)}
+    for code, months, end_month, n, invested, units, value, rate in rows:
+        first = pd.Timestamp(end_month) - pd.DateOffset(months=months - 1)
+        want = xr.sip_outcome(
+            _adj_navs(con, code),
+            first,
+            months,
+            10_000.0,
+            value_date=pd.Timestamp(end_month) + pd.offsets.MonthEnd(0),
+        )
+        assert n == months and invested == pytest.approx(10_000 * months)
+        assert units == pytest.approx(want.units, rel=1e-12)
+        assert value == pytest.approx(want.value, rel=1e-12)
+        assert rate == pytest.approx(want.xirr, abs=1e-9)
+
+
+# ---------- runs last: it closes the shared connection ----------
 
 
 def test_unmapped_amfi_label_fails_the_build(built):

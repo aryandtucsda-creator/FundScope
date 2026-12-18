@@ -1,6 +1,6 @@
 # Status
 
-*Last updated: 18 Dec 2026*
+*Last updated: 18 Dec 2026 (P6)*
 
 ## Done
 - Stage 1: idea chosen — FundScope first, then NyayaLens
@@ -29,18 +29,30 @@
   - **[RL] proxies** — `int_proxy_assets`: 16 groups (gold, silver, gilt, 10-year gilt, US, global, 10 sectors), one representative series each.
   - `fundscope build` now also prints the match rates (`audit.audit_match_rates`). Details in DATA_PROFILE.md (P5).
 
+- **P6 — Returns engine (built and tested 18 Dec in Claude's sandbox; laptop run pending):** new `returns` schema, 6 models + 1 audit table, +21 data tests (**129 in all, 165 dbt nodes**), ~35 s extra build time. **97 pytest tests** (+23).
+  - `src/fundscope/metrics/returns.py` and `xirr.py` — reference functions (daily, CAGR, month-end prices, rolling CAGR, SIP, XIRR with Newton + bisection, vectorised `xirr_many`), **18 tests against hand calculations** (incl. Microsoft's XIRR example, 37.34 %).
+  - `fact_return_daily` — screened daily returns + total-return index `adj_nav` for 17,455 growth-like classes (16.5 M rows). **Decision on large moves:** most are real and stay (silver crash, 2009 rally, credit events); 312 artefact steps fixed — 261 rebases/splits, 24 one-day bad NAVs, 27 impossible equity moves vs the market. Review list: `audit.qa_return_anomalies`.
+  - **Decision on IDCW:** returns cover growth and unknown-option classes only. `dim_return_basis` checks unknown-option classes against a growth sibling: 121 trail it by > 2.5 %/yr (`payout_suspected`, out of findings); **99.3 %** of classes count as total return.
+  - `fact_nav_monthly` (month-end and SIP prices) → `mart_rolling_returns` (1.3 M windows of 1/3/5/10 years on a month-end grid) and `fact_sip_cashflows` → `mart_sip_returns` (27.5 k trailing SIPs; XIRR in a **dbt Python model** calling the tested `xirr_many`).
+  - **Checks:** SQL = Python on fixtures in CI and on 18,247 real windows + 485 real SIPs (to 1e-15); two consecutive builds give identical outputs; sense check — UTI Nifty 50 Index 13.3 %/yr over 10 years, SBI Liquid 6-7 %.
+  - P5 review list closed: 138 of the 146 "direct trails regular" pairs are IDCW; 6 growth pairs still contradict and are to be excluded from Finding 2 (DATA_PROFILE.md P6).
+  - `fundscope build` now also prints return coverage. Details in DATA_PROFILE.md (P6).
+  - Fixed on the way: market comparison over the fund's own span (a 7-day step had been compared with a 1-day market move); tie-break so every build picks the same sibling.
+
 ## Waiting on Aryan
-- Commit and push `P5: matching (twins, TER links, benchmarks, proxies)`; check CI is green
+- Run P6 on the laptop (steps in the chat), then commit and push `P6: returns engine (screened returns, rolling CAGR, SIP + XIRR)`; check CI is green
 
 ## Next
-- **P6 — Returns engine** (BLUEPRINT.md §9): daily returns, rolling CAGR, SIP + XIRR, unit-tested against hand calculations. Decide how returns treat flagged large moves and IDCW share classes (use growth options for findings).
+- **P7 — Core findings** (BLUEPRINT.md §9): active vs passive (survivorship-corrected), regular-plan cost in ₹, TER vs returns. Inputs are ready: `mart_rolling_returns` (filter `is_total_return`), `fact_nav_monthly` (SIP prices for regular-vs-direct pairs since 2013), `int_twin_pairs`, `int_benchmark_map`, `int_ter_matched`.
 
 ## Open questions carried forward
 - **Benchmark history is short outside Large Cap (P7).** Index funds for Midcap 150, Smallcap 250 and Nifty 500 only start in Sep 2019 (LargeMidcap 250 Dec 2021, Multicap Aug 2024, most sector indices 2022-24). Large Cap has 2006 onwards. So 5- and 10-year "beat the benchmark" windows exist only for Large Cap. Options for P7: accept and say so; splice the Nifty 50 fund in as a broad-market proxy before 2019 (flagged); or add official NSE index (TRI) history if a source with permissive terms exists.
 - 782 legacy "Growth" funds have names that say nothing about size (closed-ended series, "Opportunities", "Equity Fund"): they stay out of category findings (`category_source = unknown_legacy`) but stay in fund-level counts.
-- 1,594 schemes have no option in their name (mostly closed FMPs and ETFs; 397 are open-ended active funds). P6: treat a fund's only share class as growth-like, and detect IDCW payouts from NAV drops.
+- Unknown-option classes (1,544 with NAVs): 1,110 have no growth sibling to check against and are *assumed* growth (mostly ETFs and FMPs). If a finding leans on them, say so; `dim_return_basis.return_basis` tells them apart.
 - 1,885 TER fund-months (3.4 % of 2023-25) remain unmatched — mostly old names whose rename changed the TER by more than 0.15 points the same month. Finding 4 uses matched rows only; say so.
-- 146 NAV-confirmed twins have direct trailing regular by over 0.5 %/yr (`direct_lags_regular`) — impossible for true twins over long windows; review in P6 when returns exist (likely IDCW payouts in the first 400 days).
+- **P7:** exclude the 6 growth twin pairs whose direct plan trails regular over their whole shared life (list in DATA_PROFILE.md P6); compute that check from `adj_nav`, not the P5 400-day drift.
+- **P7, survivorship:** `mart_rolling_returns` only holds complete windows. A fund that closed mid-window needs its return up to its last NAV (`fact_nav_monthly`) so it still counts in the denominator.
+- SIPs ignore stamp duty (0.005 % since Jul 2020) and exit loads — the same for both plans, so the regular-vs-direct gap is unaffected; mention on the methodology page.
 - TER history only starts April 2023, and SEBI changed what "Total TER" includes in April 2026 (average direct TER 0.46 % → 0.62 % overnight). Finding 4 must compare within one layout.
 
 ## Blockers
@@ -52,3 +64,5 @@
 - `transform/target/` and `transform/logs/` were first written by Claude's test run (git-ignored); the laptop's first `fundscope build` simply re-parses and overwrites them.
 - dbt-duckdb keeps its DuckDB connection open until the process ends; `transform.py` closes it after each run. If a build ever says the file is locked, close any notebook or DB tool that has `fundscope.duckdb` open.
 - `securities.type`: 0 = growth / IDCW payout ISIN, 1 = IDCW reinvestment ISIN (from the archive README; P2 open question closed).
+- The warehouse file grows with each rebuild (DuckDB reuses freed space only partly): ~1.25 GB fresh after P6. Delete `data/warehouse/fundscope.duckdb` and run `fundscope build` to compact it.
+- `transform/models/marts/returns/mart_sip_returns.py` is a dbt Python model: it imports the installed `fundscope` package, so `pip install -e .` must have been run in the venv dbt uses (it has, if `fundscope build` works).

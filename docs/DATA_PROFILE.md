@@ -176,3 +176,48 @@ Warehouse file: ~550 MB.
 
 ## [RL] Proxy assets (`int_proxy_assets`)
 2,121 schemes in 16 groups: gold 131, silver 79, gilt 507, 10-year gilt 65, US 68, global 244, and sectors — banking & financial 244, consumption 167, infrastructure 141, healthcare 114, IT 113, energy 71, auto 59, realty 51, metal 35, PSU 32. Representatives with history from 2006–07 for most groups (gold: UTI Gold ETF, Apr 2007); silver only from Jan 2022 and metal from Oct 2019.
+
+---
+
+# Data profile — returns (P6)
+
+*First build of `models/marts/returns/`, 18 Dec 2026: 6 models + 1 audit table, 21 new data tests (129 in all), all passing. ~35 s extra build time on top of P5 (fact_return_daily ~30 s). A fresh warehouse is now ~1.25 GB (DuckDB files grow with rebuilds; delete and rebuild to compact).*
+
+## Row counts
+| Model | Rows | Share classes |
+|---|---|---|
+| fact_return_daily | 16,476,278 | 17,455 (growth 15,911 + unknown option 1,544) |
+| fact_nav_monthly | 808,157 | 17,455 |
+| mart_rolling_returns | 1,295,409 | 13,211 — 12 m: 606,823 · 36 m: 351,433 · 60 m: 238,509 · 120 m: 98,644 |
+| fact_sip_cashflows → mart_sip_returns | 908,967 → 27,543 | 13,734 |
+
+Windows run from Apr 2006 starts to Nov 2026 ends (data ends 16 Dec 2026, so December has no fresh month-end price yet). 1,299 live share classes have at least one full 10-year window.
+
+## Screening (`fact_return_daily.anomaly`, list in `audit.qa_return_anomalies`)
+| Anomaly | Steps | Classes | Treatment | Typical case |
+|---|---|---|---|---|
+| rebase | 261 | 256 | power of ten removed, rest kept | liquid funds 16 → 1,600 (face value 10 → 1,000, 2011-14); ETF 1:10 splits (Nifty Bank BeES Dec 2019, gold ETFs 2020-26) |
+| bad_nav | 24 | 21 | NAV dropped | Quant Small Cap 25 → 73 → 25 (Jan 2008); ICICI funds on 2 Jan 2008 |
+| equity_outlier | 27 | 22 | step set to 0 | UTI Large & Mid Cap −50 % on 5 Jun 2009; Reliance institutional plans reset to 10.0000 on 1 Apr 2010; two ETFs' 1:5 split on 16 Aug 2022 |
+| after_gap | 31 | 29 | label only | a move above 20 % after more than 30 days without a NAV |
+
+- **312 of 16,458,823 steps fixed (0.002 %).** 355 moves above 20 % are kept as real, plus the 31 after gaps: the 15-20 May 2009 election rally, the 23 Mar 2020 crash (bank funds −17 %), credit events and segregated-portfolio recoveries (+126 % to +294 %), overseas funds, and the silver ETF's −20 % on Budget Sunday, 1 Feb 2026.
+- **How the rules were found.** A first pass flagged 87 outliers; reading them showed three faults, each fixed: overseas FoFs and side pockets were judged against the Indian market; a 7-day step was compared with a 1-day market move (flagging the 2009 rally); arbitrage funds that *didn't* move on 18 May 2009 were flagged. Sector funds and ETFs get a 40 % allowance (PSU banks +27 % on 25 Oct 2017 is real).
+
+## Return basis (`dim_return_basis`)
+| Basis | Classes | Meaning |
+|---|---|---|
+| growth | 15,911 | growth option |
+| growth_like | 313 | unknown option, keeps pace with a growth sibling |
+| assumed_growth | 1,110 | unknown option, no sibling to check (mostly ETFs, FMPs) |
+| payout_suspected | 121 | unknown option, trails its growth sibling by over 2.5 %/yr — kept out of findings |
+
+**99.3 %** of growth-like classes count as total return. Calibration of the sibling test (over ≥ 1 year of overlap): IDCW classes trail their growth sibling by a median 5.1 %/yr (62 % by over 2.5 %); growth classes by over 2.5 %/yr in only 0.5 % of cases.
+
+## Checks against the Python reference and against known numbers
+- 200 random classes with 3+ years of history: **18,247** rolling windows (12 and 36 months) — the same windows, CAGR equal to 4e-16; **485** SIPs — units, value and XIRR equal to 1e-15.
+- Sense check (direct growth, 10 years to Nov 2026): UTI Nifty 50 Index 13.3 %/yr, HDFC Mid Cap 17.9 %, Nippon India Small Cap 20.9 %, Parag Parikh Flexi Cap 18.1 %; SBI Liquid 6.1-6.9 % in every window.
+- Median trailing SIP XIRR over all classes: 7.3 % (1 year), 7.2 % (3), 8.1 % (5), 8.8 % (10) — debt funds are most of the classes.
+
+## P5 review list closed: twins where direct trails regular
+Of the 146 NAV-confirmed pairs flagged `direct_lags_regular`, **138 are IDCW pairs** — payouts in the first 400 days, as suspected; findings don't use IDCW classes. Of the **8 growth pairs**, 2 resolve over the full shared life on the screened index (Quant Focused, Tata Silver ETF FoF: direct ahead by 0.9 %/yr and 0.02 %/yr). **6 still show direct trailing** (ABSL Government Securities −27 %/yr to 2015, HDFC Quarterly Interval −18 %, LIC Floater MIP −6 %, JM Liquid −5.5 %, Kotak Aggressive Hybrid −2.7 %, Tata Fixed Income Portfolio −0.7 %): a wrong pair or a payout class labelled growth. P7 excludes them from Finding 2.

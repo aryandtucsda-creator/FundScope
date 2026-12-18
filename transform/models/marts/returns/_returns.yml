@@ -1,0 +1,90 @@
+version: 2
+
+models:
+  - name: fact_return_daily
+    description: >
+      Screened daily returns and a total-return index (adj_nav) for every growth-like share
+      class (option growth or unknown). One row per NAV row of those classes, including the
+      dropped one-day spikes (in_series = false). See the model's header for the screening rules.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [scheme_code, nav_date]
+    columns:
+      - name: scheme_code
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_scheme')
+                field: scheme_code
+      - name: anomaly
+        description: bad_nav (spike, dropped), rebase (power of ten taken out), equity_outlier (step set to 0), after_gap (label only), or null.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [bad_nav, rebase, equity_outlier, after_gap]
+      - name: adj_nav
+        description: Total-return index - the first NAV compounded by the screened log returns. Null only on dropped spikes.
+        data_tests:
+          - expression_is_true:
+              arguments:
+                expression: "adj_nav > 0 or not in_series"
+      - name: in_series
+        data_tests: [not_null]
+
+  - name: dim_return_basis
+    description: One row per growth-like share class - whether its returns are a total return, with the screening counts.
+    columns:
+      - name: scheme_code
+        data_tests:
+          - unique
+          - not_null
+      - name: return_basis
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [growth, growth_like, assumed_growth, payout_suspected]
+
+  - name: fact_nav_monthly
+    description: One row per growth-like share class per month with a NAV - the SIP price (first NAV on/after the 1st) and the month-end price (last NAV on/before the month end).
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [scheme_code, month_start]
+      - expression_is_true:
+          arguments:
+            expression: "sip_nav_date <= price_date and month_end_adj_nav > 0 and sip_adj_nav > 0"
+
+  - name: mart_rolling_returns
+    description: CAGR for every window (var rolling_window_months) starting at every fresh month-end price, per growth-like share class.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [scheme_code, window_months, start_month]
+      - expression_is_true:
+          arguments:
+            expression: "end_date > start_date and cagr > -1 and total_return > -1"
+    columns:
+      - name: is_total_return
+        data_tests: [not_null]
+
+  - name: fact_sip_cashflows
+    description: Cash flows of trailing monthly SIPs (var sip_window_months, var sip_amount), ending at each class's last fresh month-end. Input to mart_sip_returns.
+    columns:
+      - name: flow_type
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [buy, value]
+
+  - name: mart_sip_returns
+    description: Trailing SIP results - invested, units, value, gain and XIRR - per growth-like share class and window. A dbt Python model using fundscope.metrics.xirr.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [scheme_code, window_months]
+      - expression_is_true:
+          arguments:
+            expression: "instalments = window_months and abs(invested - instalments * {{ var('sip_amount') }}) < 0.01 and xirr is not null and value > 0"

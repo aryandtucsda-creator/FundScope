@@ -86,3 +86,23 @@ Concepts used in each milestone, so later study is targeted. Format: **concept**
 - **SCD and renames** — TER chain — a "slowly changing" name breaks joins on names; stable identifiers (NSDL code) or reconstructed chains fix it
 - **Regex with word boundaries** — `\b(it)\b` vs plain `it` — without boundaries "it" matches "equity"; also stripping the fund house name (`fund_label`) before name rules
 - **Data-quality gates as tests** — `assert_live_direct_twin_rate`, `assert_ter_match_rate` — a match rate falling below a floor fails the build: catches a broken release or a regression in matching
+
+## P6 — Returns engine
+- **Simple vs log returns** — `simple_returns`, `log_returns`, `fact_return_daily.log_return` — simple returns compound by multiplying, log returns add; the index is `first NAV × exp(sum of log returns)`, so a whole history is one running sum in SQL
+- **Total-return index** — `adj_nav` — a growth NAV already reinvests everything, so its index *is* the total return; an IDCW NAV is a price return (payouts leave the NAV), which is why findings use growth classes
+- **CAGR** — `cagr()`, `mart_rolling_returns.cagr` — `(end/start)^(365/days) − 1`: the steady yearly rate that gets you from start to end; uses actual days, 365-day year
+- **Rolling returns** — `rolling_cagr()`, `mart_rolling_returns` — every window of N years, not just "the last N years": a fund's record no longer depends on the day you happen to look; the base of SPIVA-style "% of funds beating the index"
+- **Month-end grid + staleness** — `fact_nav_monthly.has_month_end_price` — price = last NAV on or before month end, only if ≤ 7 days old; a dead fund can't be priced on a date it didn't exist
+- **SIP and rupee-cost averaging** — `sip_purchases()`, `fact_sip_cashflows` — a fixed amount buys more units when the NAV is low; the 10 → 12.5 → 8 → 10 test case makes money though the NAV ends where it started
+- **XIRR / money-weighted return** — `xirr()`, `mart_sip_returns.xirr` — the rate that makes the present value of dated cash flows zero; Excel's XIRR; the right return for SIPs (each instalment is invested for a different time). Contrast with CAGR, a time-weighted return
+- **Root finding: Newton vs bisection** — `xirr()`, `_bisect()` — Newton uses the slope and converges in a few steps but can overshoot; bisection always works once the root is bracketed but is slow; production code uses Newton with a bisection fallback (scipy's `brentq` is the polished version)
+- **Vectorising across groups** — `xirr_many()` with `np.bincount(codes, weights=…)` — one Newton step for 27 k series at once instead of a Python loop per series
+- **dbt Python models** — `mart_sip_returns.py` — `def model(dbt, session)` returns a DataFrame; dbt-duckdb runs it in-process; use for what SQL can't do neatly (root-finding, ML), keep set-based work in SQL
+- **Anomaly screening with domain rules** — `fact_return_daily.anomaly` — reversal spike (bad print), power-of-ten rebase (face value / unit split), outlier vs market (data error); keep real extremes (crashes, credit events). Each rule came from looking at the flagged rows, not from a threshold picked in advance
+- **Robust market proxy** — median daily return of all active equity funds, chained into an index — the median ignores the few broken funds it is meant to catch (a mean would be dragged by them)
+- **As-of joins** — `asof left join … on c.nav_date >= m.nav_date` — "the latest value on or before this date": a Sunday NAV takes Friday's market level; also used for sibling start/end prices
+- **Like-for-like comparison windows** — the 7-day-gap bug — compare a fund's move with the market's move over *the same span*, or a fund that missed the 18 May 2009 rally day in its data looks broken
+- **Calibrating a classifier on known labels** — sibling drift: IDCW classes (known) vs growth classes (known) set the 2.5 %/yr cut-off, with its false-positive rate (0.5 %) measured, before applying it to the unknowns
+- **Determinism** — `qualify row_number() over (… order by overlap desc, same_plan desc, sibling_code)` — `arg_max` with ties picks any row, so two builds disagreed by one fund; always give a full tie-break order
+- **Reference implementation + cross-check** — Python functions tested by hand, SQL tested against Python (fixtures in CI, 18 k windows on full data) — two independent implementations agreeing is strong evidence both are right
+- **Day-count conventions** — 365 (Excel XIRR, AMFI) vs 365.25 vs Actual/Actual — matters for matching published numbers to the decimal; pick one, write it down

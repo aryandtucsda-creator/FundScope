@@ -1,9 +1,10 @@
 # FundScope warehouse (P4). Run it with `fundscope build`, which sets the paths below.
 # Layers: seeds + sources -> staging (views, cleaned) -> marts/core (dims + facts, tables)
 #         -> intermediate (matching: twins, TER links, benchmarks, proxies; P5)
+#         -> marts/returns (screened daily returns, month-end prices, rolling CAGR; P6)
 #         -> audit (row counts, match rates, review lists).
 name: fundscope
-version: "0.5.0"
+version: "0.6.0"
 config-version: 2
 profile: fundscope
 
@@ -45,6 +46,38 @@ vars:
   # allowed between a fund's last row under its old name and its first under the new one.
   ter_rename_min_similarity: 0.8
   ter_rename_max_ter_change: 0.15
+  # Returns (P6). A large move (above large_move_threshold) followed by one of at least
+  # `return_spike_reversal_min` the other way, cancelling to within `return_spike_tolerance`
+  # (log points), is a one-day bad NAV and is skipped. An equity/hybrid fund whose return
+  # differs from the equity market's (median fund) by more than `return_outlier_excess`
+  # over the same span is an artefact (the market's best day since 2006, 18 May 2009,
+  # was about +18 %).
+  # The market median needs at least `return_market_min_funds` funds that day.
+  return_spike_reversal_min: 0.15
+  return_spike_tolerance: 0.05
+  # A move is a rebase when, after taking out a power of ten, under this much is left
+  # (log points; an ETF splits 1:10 on a day the market moves 1-2 %).
+  return_rebase_tolerance: 0.05
+  return_outlier_excess: 0.20
+  return_outlier_excess_sector: 0.40
+  return_market_min_funds: 20
+  # Month-end grid: a month-end price is the last NAV on or before the month end, if it is
+  # no older than this many days (so a fund that stopped publishing gets no price).
+  return_max_stale_days: 7
+  # Windows in months: rolling CAGR (1, 3, 5, 10 years; BLUEPRINT §6) and trailing SIPs.
+  # Months, not years, so the CI fixture build (three months of data) can use [1, 2].
+  rolling_window_months: [12, 36, 60, 120]
+  sip_window_months: [12, 36, 60, 120]
+  # SIP instalment: the first NAV on or after the 1st, at most this many days late.
+  sip_amount: 10000
+  # Year length for CAGR and XIRR (365, as AMFI disclosures and Excel's XIRR use).
+  days_per_year: 365
+  # Unknown-option share classes are checked against a growth class of the same fund
+  # (overlap of at least `return_sibling_min_days`): trailing it by more than
+  # `return_payout_drift` a year means the class pays out (IDCW classes trail by a median
+  # 5 %/yr; growth classes trail by over 2.5 %/yr in 0.5 % of cases).
+  return_sibling_min_days: 365
+  return_payout_drift: 0.025
 
 seeds:
   fundscope:
@@ -59,6 +92,8 @@ models:
       +materialized: table
       core:
         +schema: core
+      returns:
+        +schema: returns
     intermediate:
       +materialized: table
       +schema: intermediate
