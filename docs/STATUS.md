@@ -29,7 +29,7 @@
   - **[RL] proxies** — `int_proxy_assets`: 16 groups (gold, silver, gilt, 10-year gilt, US, global, 10 sectors), one representative series each.
   - `fundscope build` now also prints the match rates (`audit.audit_match_rates`). Details in DATA_PROFILE.md (P5).
 
-- **P6 — Returns engine (built and tested 18 Dec in Claude's sandbox; laptop run pending):** new `returns` schema, 6 models + 1 audit table, +21 data tests (**129 in all, 165 dbt nodes**), ~35 s extra build time. **97 pytest tests** (+23).
+- **P6 — Returns engine (done 18 Dec; laptop: 97 tests passed, every row count and match rate identical to the test run; pushed as `063482e`, CI green):** new `returns` schema, 6 models + 1 audit table, +21 data tests (**129 in all, 165 dbt nodes**), ~35 s extra build time. **97 pytest tests** (+23).
   - `src/fundscope/metrics/returns.py` and `xirr.py` — reference functions (daily, CAGR, month-end prices, rolling CAGR, SIP, XIRR with Newton + bisection, vectorised `xirr_many`), **18 tests against hand calculations** (incl. Microsoft's XIRR example, 37.34 %).
   - `fact_return_daily` — screened daily returns + total-return index `adj_nav` for 17,455 growth-like classes (16.5 M rows). **Decision on large moves:** most are real and stay (silver crash, 2009 rally, credit events); 312 artefact steps fixed — 261 rebases/splits, 24 one-day bad NAVs, 27 impossible equity moves vs the market. Review list: `audit.qa_return_anomalies`.
   - **Decision on IDCW:** returns cover growth and unknown-option classes only. `dim_return_basis` checks unknown-option classes against a growth sibling: 121 trail it by > 2.5 %/yr (`payout_suspected`, out of findings); **99.3 %** of classes count as total return.
@@ -40,7 +40,7 @@
   - Fixed on the way: market comparison over the fund's own span (a 7-day step had been compared with a 1-day market move); tie-break so every build picks the same sibling.
 
 ## Waiting on Aryan
-- Run P6 on the laptop (steps in the chat), then commit and push `P6: returns engine (screened returns, rolling CAGR, SIP + XIRR)`; check CI is green
+- Nothing (P6 pushed, CI green). `Claude outputs/` is now in `.gitignore`.
 
 ## Next
 - **P7 — Core findings** (BLUEPRINT.md §9): active vs passive (survivorship-corrected), regular-plan cost in ₹, TER vs returns. Inputs are ready: `mart_rolling_returns` (filter `is_total_return`), `fact_nav_monthly` (SIP prices for regular-vs-direct pairs since 2013), `int_twin_pairs`, `int_benchmark_map`, `int_ter_matched`.
