@@ -1,0 +1,13 @@
+# Connection settings for dbt. `fundscope build` sets the environment variables;
+# the defaults let you also run `dbt build` by hand from inside transform/.
+fundscope:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "{{ env_var('FUNDSCOPE_WAREHOUSE', '../data/warehouse/fundscope.duckdb') }}"
+      threads: 4
+      # DuckDB spills to <warehouse>.tmp beside the file when a step needs more memory.
+      settings:
+        memory_limit: "{{ env_var('FUNDSCOPE_DUCKDB_MEMORY', '3GB') }}"
+        preserve_insertion_order: false

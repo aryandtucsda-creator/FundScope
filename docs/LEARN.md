@@ -48,3 +48,24 @@ Concepts used in each milestone, so later study is targeted. Format: **concept**
 - **Concurrent downloads (ThreadPoolExecutor)** — `_fetch_all()` — network-bound work runs 8 requests at a time; Python threads are fine here because they wait on I/O, not CPU (the GIL)
 - **Window functions with `QUALIFY` and `IGNORE NULLS`** — latest row per scheme — DuckDB's `QUALIFY row_number() … = 1` keeps one row per group without a subquery; `first_value(x IGNORE NULLS)` skips blanks
 - **Testing with fakes** — `FakeSession`, a throwaway local git repo — tests exercise the real code paths with no network
+
+## P4 — dbt warehouse
+- **dbt (data build tool)** — `transform/` — SQL `select` statements become tables/views in dependency order; `ref()` and `source()` build the lineage graph, and `dbt build` runs seeds, models and tests together; alternatives: plain SQL scripts, SQLMesh, Dataform
+- **Layered modelling (staging → marts)** — `models/staging`, `models/marts/core` — staging = one model per source, only typing/cleaning/renaming; marts = business shapes (dims, facts). Every later part builds on marts, never on raw files
+- **Materializations (view vs table)** — `dbt_project.yml` — a view is a saved query (free, always fresh), a table stores the result (fast to read); incremental models are the next step when rebuilds get slow
+- **Star schema: facts and dimensions** — `fact_nav_daily` + `dim_scheme`/`dim_date`… — facts hold measurements at a declared grain ("one row per scheme per day"), dimensions describe them; queries join a fact to the dims they need
+- **Grain** — every model's header comment — say exactly what one row means before writing SQL; most data bugs are grain bugs (accidental duplicates after a join)
+- **Natural vs surrogate keys** — DECISIONS P4 — a natural key comes from the source (scheme_code); a surrogate is made up (hash or integer). Surrogates matter for SCD Type 2 or unstable source keys; we have neither
+- **Date dimension** — `dim_date` — one row per calendar day with every attribute you would otherwise recompute (financial year, quarter, trading day, last trading day of month for month-end returns)
+- **Inferring a calendar from data** — `is_trading_day` — liquid funds publish NAVs on weekends, equity funds don't, so equity NAV counts reveal market days; checked by a test (225–260 per year)
+- **Window functions over partitions** — `lag() over (partition by scheme_code order by nav_date)` in `fact_nav_daily` — previous row per scheme in one pass over 37.5 M rows (~30 s)
+- **dbt data tests** — `_core.yml`, `tests/` — generic tests (unique, not_null, accepted_values, relationships) on columns; singular tests are SQL that must return zero rows; `severity: warn` for checks that should alert but not stop the pipeline
+- **Referential integrity** — `relationships` tests — every scheme in the fact exists in `dim_scheme`, every AMFI label exists in the seed; a new AMFI label fails the build instead of becoming a silent null
+- **Custom generic tests and macros (Jinja)** — `tests/generic/`, `macros/cleaning.sql` — reusable SQL with parameters; `{% set %}…{% endset %}` captures SQL text into a variable
+- **Reconciliation / row-count audit** — `audit_row_counts`, `assert_fact_nav_keeps_every_valid_row` — counts at every layer prove nothing was lost or duplicated between source and fact
+- **Flag, don't delete** — `is_valid`, `is_large_move`, `qa_nav_large_moves` — keep suspicious rows visible with a reason; decide what to exclude where the analysis needs it
+- **ISIN structure** — `clean_isin` — 2-letter country + 9-character issuer/security code + 1 check digit; the check-digit position alone caught 3 typos (letter O for zero) that a length check missed. Next step: validate the check digit (Luhn on the letters-to-digits string)
+- **dbt project variables (`vars`)** — thresholds live in `dbt_project.yml` and can be overridden per run (`--vars`), which is how the fixture test relaxes the large-move limit
+- **Running dbt from Python (dbtRunner)** — `transform.py` — the same as the `dbt` command but returns a result object; needed so one CLI drives the whole pipeline
+- **DuckDB memory limit and spilling** — `profiles.yml` — DuckDB writes intermediate results to disk when a query exceeds `memory_limit`; the full build ran in a 1.2 GB cap
+- **Integration test on fixture data** — `tests/test_transform.py` — tiny hand-made Parquet files shaped like the real ones, a real `dbt build`, then asserts on the warehouse; catches SQL bugs that unit tests can't

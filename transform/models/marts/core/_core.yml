@@ -1,0 +1,150 @@
+version: 2
+
+models:
+  - name: dim_date
+    description: Every calendar day from the first NAV to the newest, with Indian financial year and a trading-day flag read from the data.
+    columns:
+      - name: date_day
+        data_tests: [unique, not_null]
+      - name: financial_year
+        description: Indian financial year, April to March, e.g. FY2025-26.
+        data_tests: [not_null]
+      - name: fy_quarter
+        description: 1 = Apr-Jun ... 4 = Jan-Mar.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4]
+      - name: is_trading_day
+        description: Most open-ended equity funds published a NAV that day - in practice a market day (one exception, the FY-end NAV of Sun 31 Mar 2024).
+        data_tests: [not_null]
+
+  - name: dim_amc
+    description: One row per fund house, with its last known name.
+    columns:
+      - name: amc_name
+        data_tests: [unique, not_null]
+
+  - name: dim_category
+    description: One row per canonical category, from the category_map seed.
+    columns:
+      - name: category
+        data_tests: [unique, not_null]
+      - name: asset_class
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [Equity, Debt, Hybrid, Commodity, Solution Oriented, Other, Mixed]
+      - name: vehicle
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [active, index, etf, fof]
+
+  - name: dim_scheme
+    description: One row per scheme (share class) with last known name, AMC and category (SCD Type 1).
+    columns:
+      - name: scheme_code
+        description: AMFI scheme code - the key every fact joins on.
+        data_tests: [unique, not_null]
+      - name: amc_name
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_amc')
+                field: amc_name
+      - name: category
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_category')
+                field: category
+      - name: asset_class
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [Equity, Debt, Hybrid, Commodity, Solution Oriented, Other]
+      - name: vehicle
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [active, index, etf, fof]
+      - name: plan
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [direct, regular]
+      - name: option_group
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [growth, idcw, bonus, unknown]
+      - name: structure
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [Open, Close, Interval]
+      - name: status
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [live, closed, no_nav]
+
+  - name: fact_nav_daily
+    description: One row per scheme per NAV date. Valid NAVs only; large day-on-day moves flagged.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [scheme_code, nav_date]
+    columns:
+      - name: scheme_code
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_scheme')
+                field: scheme_code
+      - name: nav_date
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_day
+      - name: nav
+        data_tests:
+          - not_null
+          - expression_is_true:
+              arguments:
+                expression: "nav > 0"
+      - name: nav_change
+        description: nav / previous nav - 1. Null on a scheme's first NAV.
+      - name: is_large_move
+        description: Day-on-day move bigger than var large_move_threshold (20 %). Review list in qa_nav_large_moves.
+        data_tests: [not_null]
+
+  - name: fact_ter_monthly
+    description: One row per fund per month - Regular and Direct TER in percent. Linked to schemes in P5.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [month_start, fund_key]
+    columns:
+      - name: fund_key
+        data_tests: [not_null]
+      - name: regular_total_ter
+        data_tests: [not_null]
+      - name: direct_total_ter
+        data_tests: [not_null]
+      - name: is_out_of_range
+        description: The SEBI-capped TER (v1 total, v2 base) is outside 0-3 % - a data error to review.
+        data_tests:
+          - expression_is_true:
+              arguments:
+                expression: "not is_out_of_range"
+              config:
+                severity: warn

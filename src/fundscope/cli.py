@@ -2,7 +2,7 @@
 
 fundscope info      show where everything lives and what is installed
 fundscope ingest    download raw data, derive scheme metadata  (P2, P3)
-fundscope build     run dbt: staging -> intermediate -> marts  (P4 onwards)
+fundscope build     run dbt: seeds, staging, dims + facts, data tests  (P4)
 fundscope export    write the files the website reads          (P10)
 fundscope all       ingest, build and export in order          (used nightly, P11)
 """
@@ -20,6 +20,7 @@ from fundscope.config import Settings, get_settings
 from fundscope.export import run as run_export
 from fundscope.ingest import STEPS as INGEST_STEPS
 from fundscope.ingest import run as run_ingest
+from fundscope.transform import BuildError
 from fundscope.transform import run as run_build
 
 log = logging.getLogger("fundscope")
@@ -71,7 +72,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--keep-db", action="store_true", help="keep the decompressed SQLite file (~1.2 GB)"
     )
     ingest.add_argument("--only", choices=INGEST_STEPS, help="run one step: nav, amfi, ter or meta")
-    sub.add_parser("build", help="build the DuckDB warehouse with dbt")
+    build = sub.add_parser("build", help="build the DuckDB warehouse with dbt (runs all tests)")
+    build.add_argument(
+        "--select", metavar="NODES", help="build only these dbt nodes, e.g. 'dim_scheme+'"
+    )
+    build.add_argument("--docs", action="store_true", help="also generate dbt docs (lineage graph)")
     sub.add_parser("export", help="write the data files the website reads")
     sub.add_parser("all", help="run ingest, build and export in order")
     return parser
@@ -92,13 +97,23 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     settings.ensure_dirs()
     stages = list(STAGES) if args.command == "all" else [args.command]
+    try:
+        _run_stages(args, settings, stages)
+    except BuildError as exc:
+        log.error("%s", exc)
+        return 1
+    return 0
+
+
+def _run_stages(args: argparse.Namespace, settings: Settings, stages: list[str]) -> None:
     for name in stages:
         log.info("== %s ==", name)
         if name == "ingest" and args.command == "ingest":
             run_ingest(settings, force=args.force, keep_db=args.keep_db, only=args.only)
+        elif name == "build" and args.command == "build":
+            run_build(settings, select=args.select, docs=args.docs)
         else:
             STAGES[name](settings)
-    return 0
 
 
 if __name__ == "__main__":

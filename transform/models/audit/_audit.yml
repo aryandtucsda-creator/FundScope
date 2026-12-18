@@ -1,0 +1,7 @@
+version: 2
+
+models:
+  - name: audit_row_counts
+    description: Rows and distinct schemes at every layer, refreshed on every build.
+  - name: qa_nav_large_moves
+    description: Day-on-day NAV moves above var large_move_threshold, for review in P6.

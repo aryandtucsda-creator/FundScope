@@ -85,3 +85,40 @@ The SQLite release is already cleaner than the raw AMFI files its README warns a
 ## Known limits (carried to later parts)
 - 1,381 equity funds closed before 2018 have only the legacy "Growth" label, with no large/mid/small split (P5).
 - Index funds and "Other ETFs" under the 2017 label don't say equity or debt; asset class is inferred from the name (gilt, SDL, bond, PSU… → debt; gold/silver → commodity).
+
+---
+
+# Data profile — warehouse (P4)
+
+*First full `dbt build`, 17 Dec 2026: 82 nodes (1 seed, 14 models, 67 tests), all passing, ~75 s with a 1.2 GB memory cap. The counts are rebuilt every run in `audit.audit_row_counts`.*
+
+## Row counts
+| Layer | Model | Rows | Schemes |
+|---|---|---|---|
+| source | nav_archive.nav | 37,507,500 | 37,858 |
+| staging | stg_nav | 37,507,500 | 37,858 |
+| core | fact_nav_daily | 37,507,500 | 37,858 |
+| core | dim_scheme | 38,430 | 38,430 (live 8,803 · closed 29,055 · no NAV 572) |
+| core | dim_amc | 76 (55 live) | |
+| core | dim_category | 57 | |
+| core | dim_date | 7,565 days, 1 Apr 2006 → 16 Dec 2026 | |
+| source → core | ter_monthly → fact_ter_monthly | 81,383 → 80,988 | |
+
+Warehouse file: ~550 MB.
+
+## What the tests and flags found
+| Check | Result |
+|---|---|
+| Invalid NAVs in the archive | 0 (no row dropped between source and fact) |
+| Day-on-day NAV moves above 20 % | 2,675 rows in 2,275 schemes (0.007 %); 72 % are IDCW share classes (payouts), 101 follow a gap of over 30 days — review list `audit.qa_nav_large_moves` |
+| Trading days per full year | 241–250 (average 246 over 2007–2025); one non-market day included: Sun 31 Mar 2024 (FY-end NAV) |
+| ISINs in the archive failing the shape check | 3 (`INF761K01AIO`-style: letter O in the check-digit place) |
+| AMFI daily reports: ISINs repaired / unusable | 238 repaired (lost or doubled leading I, lower case) / 358 unusable ("-", "NA") |
+| AMFI daily reports: NAV text not a number | 2,915 ("N.A.", "#N/A", "-", "#DIV/0!", "B.C."); 22 with thousands commas parsed |
+| TER: duplicate fund rows in a month | 395 extra rows in 392 fund-months, nearly all identical; one kept |
+| TER outside 0–3 % on the SEBI-capped figure | 0 (v2 *totals* reach 45 % for 17 rows — transaction costs on tiny ETFs; kept, but don't average v2 totals blindly) |
+| Every AMFI label in `category_map` | yes (111 labels, 2.23 M report rows) |
+
+## Notes for later parts
+- `dim_scheme.status = closed` mixes matured, wound-up and merged schemes: P5/P6 separate mergers using the large-move list and name matching.
+- `fact_ter_monthly` is per fund; P5 links `fund_key` to direct/regular scheme codes.

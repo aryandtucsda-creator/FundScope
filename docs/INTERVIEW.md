@@ -52,3 +52,20 @@ A hand-made mapping table (a dbt seed) turns all 111 labels (pre-2018 "Income/Gr
 
 **Q: How do you get historical expense ratios?**
 AMFI only shows the current TER. An open-source tracker copies that page into git every hour, so its commit history is a TER time series from April 2023. I clone it (10 MB), take the last version of each month with `git show`, and handle both file layouts. One catch: SEBI's 2026 rules changed what "Total TER" includes, and average direct-plan TER jumps from 0.46 % to 0.62 % that month, so comparisons must stay within one layout.
+
+## P4 — dbt warehouse
+
+**Q: Walk me through your data model.**
+A star schema in DuckDB built by dbt. The main fact is `fact_nav_daily`, one row per scheme per NAV date — 37.5 million rows from 2006 to today — with the previous NAV date and the day-on-day change attached. Around it: `dim_scheme` (38,430 share classes with last-known name, AMC, category, plan, option and status), `dim_amc`, `dim_category` and `dim_date`. `fact_ter_monthly` holds expense ratios per fund per month. Below the marts is a staging layer that only types and cleans each source; above them, P5 onwards adds matching and findings.
+
+**Q: How do you know the warehouse is right?**
+67 data tests run on every build. Keys are unique and not null, every fact row joins to its dimensions, categorical columns only hold allowed values, and every AMFI label must be in my mapping seed. Cross-table tests reconcile row counts — no valid NAV is lost between the source and the fact table — and check that each full year has 225–260 trading days. An audit table prints the row count at every layer after each run, so a drop is visible immediately. The same dbt project also runs in CI on a few hundred fixture rows, so a broken model fails the push.
+
+**Q: Your data has no holiday calendar. How do you know which days the market was open?**
+I read it from the data. Liquid funds publish a NAV every calendar day, weekends included, but equity funds only publish when the market traded. So a day counts as a trading day when at least half the month's peak number of equity funds published. It gives 241 to 250 days in every full year. The one non-market day it includes is 31 March 2024, a Sunday, when funds struck a year-end NAV. For return calculations that's the calendar I actually want.
+
+**Q: What did you do with dirty data?**
+I flag it, I don't delete it. Staging keeps the original text next to every cleaned value — AMFI's reports contain about 2,900 NAVs like "N.A." or "#DIV/0!" and a few hundred broken ISINs such as a missing leading "I", which I repair. Checking the ISIN's shape down to the check-digit position caught three typos with the letter O instead of zero, which a simple length check had missed in P2. Big NAV jumps — 2,675 of 37.5 million rows, mostly IDCW payouts and mergers — are flagged and listed for review rather than removed, and the build fails only if they exceed 0.1 % of rows, which would mean a broken release.
+
+**Q: Why dbt rather than a Python script?**
+Each model is a plain `select` with its dependencies declared through `ref()`, so dbt knows the order, can rebuild just one model and what's downstream of it, and draws the lineage graph for the docs. Tests sit next to the models in YAML and run in the same command. It's also what analytics-engineering teams use, so the project reads the way their own repos do. Python stays where it's stronger — downloads and regex parsing, which are easier to unit-test in pytest.

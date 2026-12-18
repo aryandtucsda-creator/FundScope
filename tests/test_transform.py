@@ -1,0 +1,340 @@
+"""`fundscope build`: argument plumbing, input checks, and a real dbt build on tiny data.
+
+The integration test writes a few hundred rows shaped exactly like the ingest outputs,
+runs the real dbt project against them, and checks the warehouse. It needs dbt-duckdb
+(the `dbt` extra) and takes about half a minute; without dbt it is skipped.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import duckdb
+import pytest
+
+from fundscope import cli
+from fundscope import transform as tr
+from fundscope.cli import main
+from fundscope.config import PROJECT_ROOT, Settings
+
+START, END = "2025-01-01", "2025-03-31"
+HOLIDAY = "2025-02-26"  # Mahashivratri: market shut, equity funds publish no NAV
+
+
+def _days(where: str = "true") -> str:
+    """SQL for the calendar days START..END that satisfy `where` (column d)."""
+    return (
+        f"select d::date as d from generate_series(date '{START}', date '{END}', "
+        f"interval 1 day) t(d) where {where}"
+    )
+
+
+WEEKDAYS = f"isodow(d) <= 5 and d <> date '{HOLIDAY}'"
+
+
+def write_fixtures(data: Path) -> None:
+    for sub in ("raw/nav_archive", "raw/amfi_daily/snapshots", "raw/ter", "interim"):
+        (data / sub).mkdir(parents=True, exist_ok=True)
+    con = duckdb.connect()
+
+    def copy(sql: str, rel: str) -> None:
+        con.sql(f"copy ({sql}) to '{(data / rel).as_posix()}' (format parquet)")
+
+    nav = f"""
+        select 101::bigint scheme_code, strftime(d, '%Y-%m-%d') date,
+               10 + 0.01 * row_number() over (order by d) nav, null::varchar nav_raw
+        from ({_days(WEEKDAYS)})
+        union all  -- regular twin: one bad NAV, and a doubling on 3 Mar (a large move)
+        select 102, strftime(d, '%Y-%m-%d'),
+               case when d = date '2025-01-15' then null
+                    else (9.5 + 0.01 * row_number() over (order by d))
+                         * (case when d >= date '2025-03-03' then 2 else 1 end) end,
+               case when d = date '2025-01-15' then '#N/A' end
+        from ({_days(WEEKDAYS)})
+        union all  -- liquid fund: a NAV every calendar day, weekends included
+        select 201, strftime(d, '%Y-%m-%d'), 1000 + row_number() over (order by d), null
+        from ({_days()})
+        union all  -- closed-ended plan that matured at the end of January
+        select 301, strftime(d, '%Y-%m-%d'), 10.0, null
+        from ({_days(WEEKDAYS + " and d <= date '2025-01-31'")})
+    """
+    copy(nav, "raw/nav_archive/nav.parquet")
+
+    copy(
+        """
+        select * from (values
+            (101::bigint, 'Axis Large Cap Fund - Direct Plan - Growth'),
+            (102, 'Axis Large Cap Fund - Regular Plan - Growth'),
+            (201, 'Axis Liquid Fund - Direct Plan - Growth'),
+            (301, 'Axis FMP Series 1 - Growth'),
+            (999, 'Axis New Fund - Growth')
+        ) t(scheme_code, scheme_name)""",
+        "raw/nav_archive/schemes.parquet",
+    )
+    copy(
+        """
+        select * from (values
+            ('INF846K01DP8', 0::bigint, 101::bigint),
+            ('inf846k01dq6', 0, 102),
+            ('INF846K01DR4', 0, 201)
+        ) t(isin, type, scheme_code)""",
+        "raw/nav_archive/securities.parquet",
+    )
+
+    snap = """
+        select date '{day}' snapshot_date, scheme_code::bigint scheme_code, name scheme_name,
+               null::varchar plan, null::varchar "option", isin isin_growth_payout,
+               null::varchar isin_reinvest, nav, '{amfi_day}' nav_date,
+               'Axis Mutual Fund' amc, structure, section, line_no::integer line_no
+        from (values {rows}) t(scheme_code, name, isin, nav, structure, section, line_no)
+    """
+    copy(
+        snap.format(
+            day="2025-03-31",
+            amfi_day="31-Mar-2025",
+            rows="""
+        (101, 'Axis Large Cap Fund - Direct Plan - Growth', 'INF846K01DP8', '11.23',
+         'Open', 'Equity Scheme - Large Cap Fund', 3),
+        (102, 'Axis Large Cap Fund - Regular Plan - Growth', 'NF846K01DQ6', '1,021.50',
+         'Open', 'Equity Scheme - Large Cap Fund', 4),
+        (201, 'Axis Liquid Fund - Direct Plan - Growth', 'INF846K01DR4', '1090',
+         'Open', 'Debt Scheme - Liquid Fund', 7)""",
+        ),
+        "raw/amfi_daily/snapshots/2025-03-31.parquet",
+    )
+    copy(
+        snap.format(
+            day="2025-01-31",
+            amfi_day="31-Jan-2025",
+            rows="""
+        (301, 'Axis FMP Series 1 - Growth', '-', 'N.A.', 'Close', 'Income', 3)""",
+        ),
+        "raw/amfi_daily/snapshots/2025-01-31.parquet",
+    )
+
+    copy(
+        """
+        select month, timestamptz '2025-02-28 18:00:00+00' as_of, 'abc123' "commit",
+               'v1' layout, null::varchar nsdl_scheme_code, scheme_name,
+               regular_base::double regular_base, regular_total::double regular_total,
+               direct_base::double direct_base, direct_total::double direct_total
+        from (values
+            ('2025-02', 'AXIS LARGE CAP FUND', 1.5, 1.6, 0.6, 0.7),
+            ('2025-02', 'Axis  Large Cap Fund', 1.5, 1.6, 0.6, 0.7),
+            ('2025-02', 'Axis Liquid Fund', 0.2, 0.25, 0.1, 0.12)
+        ) t(month, scheme_name, regular_base, regular_total, direct_base, direct_total)
+    """,
+        "raw/ter/ter_monthly.parquet",
+    )
+
+    copy(
+        """
+        select scheme_code::bigint scheme_code, scheme_name, fund_name,
+               'Axis Mutual Fund' amc, structure, section amfi_section, era label_era,
+               asset_class, category, 'active' vehicle, plan, 'name' plan_source,
+               'growth' "option", 'growth' option_group, null::varchar idcw_frequency,
+               'name' option_source, null::varchar legacy_class,
+               null::varchar isin_growth_payout, null::varchar isin_reinvest,
+               first_nav::date first_seen, last_nav::date last_seen, 1::bigint n_labels,
+               first_nav::date first_nav_date, last_nav::date last_nav_date,
+               n_navs::bigint n_navs, 2::bigint n_share_classes
+        from (values
+            (101, 'Axis Large Cap Fund - Direct Plan - Growth', 'Axis Large Cap Fund',
+             'Open', 'Equity Scheme - Large Cap Fund', 'sebi2017', 'Equity', 'Large Cap',
+             'direct', '2025-01-01', '2025-03-31', 63),
+            (102, 'Axis Large Cap Fund - Regular Plan - Growth', 'Axis Large Cap Fund',
+             'Open', 'Equity Scheme - Large Cap Fund', 'sebi2017', 'Equity', 'Large Cap',
+             'regular', '2025-01-01', '2025-03-31', 63),
+            (201, 'Axis Liquid Fund - Direct Plan - Growth', 'Axis Liquid Fund',
+             'Open', 'Debt Scheme - Liquid Fund', 'sebi2017', 'Debt', 'Liquid',
+             'direct', '2025-01-01', '2025-03-31', 90),
+            (301, 'Axis FMP Series 1 - Growth', 'Axis FMP Series 1',
+             'Close', 'Income', 'legacy', 'Debt', 'Debt - Legacy Income',
+             'regular', '2025-01-01', '2025-01-31', 22),
+            (999, 'Axis New Fund - Growth', 'Axis New Fund',
+             'Open', 'Equity Scheme - Large Cap Fund', 'sebi2017', 'Equity', 'Large Cap',
+             'regular', null, null, null)
+        ) t(scheme_code, scheme_name, fund_name, structure, section, era, asset_class,
+            category, plan, first_nav, last_nav, n_navs)
+    """,
+        "interim/scheme_meta.parquet",
+    )
+    con.close()
+
+
+def _settings(tmp_path: Path) -> Settings:
+    return Settings(project_root=PROJECT_ROOT, data_dir=tmp_path / "data")
+
+
+# ---------- plumbing (no dbt needed) ----------
+
+
+def test_build_stops_early_when_inputs_are_missing(tmp_path):
+    with pytest.raises(tr.BuildError, match="Run `fundscope ingest` first") as err:
+        tr.run(_settings(tmp_path))
+    assert "interim/scheme_meta.parquet" in str(err.value)
+
+
+def test_dbt_args_and_env_use_forward_slashes(tmp_path):
+    s = _settings(tmp_path)
+    args = tr.dbt_args(
+        s, select="dim_scheme+", target_path=tmp_path / "t", dbt_vars={"live_within_days": 7}
+    )
+    assert args[:1] == ["build"]
+    assert args[args.index("--select") + 1] == "dim_scheme+"
+    assert args[args.index("--project-dir") + 1] == str(PROJECT_ROOT / "transform")
+    assert '"live_within_days": 7' in args[args.index("--vars") + 1]
+    env = tr.dbt_env(s)
+    assert "\\" not in env["FUNDSCOPE_DATA_DIR"] and "\\" not in env["FUNDSCOPE_WAREHOUSE"]
+    assert env["FUNDSCOPE_WAREHOUSE"].endswith("warehouse/fundscope.duckdb")
+
+
+def test_cli_build_passes_flags_and_reports_failure(tmp_path, monkeypatch):
+    monkeypatch.setenv("FUNDSCOPE_DATA_DIR", str(tmp_path))
+    seen = {}
+    monkeypatch.setattr(cli, "run_build", lambda settings, **kw: seen.update(kw))
+    assert main(["build", "--select", "fact_nav_daily", "--docs"]) == 0
+    assert seen == {"select": "fact_nav_daily", "docs": True}
+
+    def fail(settings, **kw):
+        raise tr.BuildError("boom")
+
+    monkeypatch.setattr(cli, "run_build", fail)
+    assert main(["build"]) == 1
+
+
+def test_env_is_restored_after_build(monkeypatch):
+    monkeypatch.setenv("FUNDSCOPE_WAREHOUSE", "before")
+    with tr._env({"FUNDSCOPE_WAREHOUSE": "during", "FUNDSCOPE_X": "1"}):
+        import os
+
+        assert os.environ["FUNDSCOPE_WAREHOUSE"] == "during"
+    import os
+
+    assert os.environ["FUNDSCOPE_WAREHOUSE"] == "before"
+    assert "FUNDSCOPE_X" not in os.environ
+
+
+# ---------- the real dbt project on tiny data ----------
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory):
+    pytest.importorskip("dbt.cli.main", reason="dbt-duckdb not installed (the dbt extra)")
+    tmp = tmp_path_factory.mktemp("wh")
+    s = _settings(tmp)
+    write_fixtures(s.data_dir)
+    # 1 large move in ~300 rows is far above the real-data limit of 0.1 %
+    dbt_vars = {"large_move_max_share": 0.05}
+    tr.run(s, target_path=tmp / "dbt_target", dbt_vars=dbt_vars)
+    con = duckdb.connect(str(s.warehouse_path), read_only=True)
+    yield s, con, tmp, dbt_vars
+    con.close()
+
+
+def q(con, sql):
+    return con.sql(sql).fetchall()
+
+
+def test_dims_one_row_per_scheme_with_status(built):
+    _, con, *_ = built
+    assert q(con, "select scheme_code, status from core.dim_scheme order by 1") == [
+        (101, "live"),
+        (102, "live"),
+        (201, "live"),
+        (301, "closed"),
+        (999, "no_nav"),
+    ]
+    assert q(con, "select amc_name, n_schemes, n_live_schemes from core.dim_amc") == [
+        ("Axis Mutual Fund", 5, 3),
+    ]
+    # every canonical category in the seed, with its scheme count
+    assert q(con, "select n_schemes from core.dim_category where category = 'Large Cap'") == [
+        (3,),
+    ]
+
+
+def test_fact_nav_drops_only_the_bad_row_and_flags_the_jump(built):
+    _, con, *_ = built
+    n_raw = q(con, "select count(*) from staging.stg_nav")[0][0]
+    n_fact = q(con, "select count(*) from core.fact_nav_daily")[0][0]
+    assert n_fact == n_raw - 1
+    assert q(con, "select nav_raw from staging.stg_nav where not is_valid") == [("#N/A",)]
+    assert q(
+        con, "select scheme_code, nav_date::varchar from core.fact_nav_daily where is_large_move"
+    ) == [(102, "2025-03-03")]
+    assert q(con, "select count(*) from audit.qa_nav_large_moves") == [(1,)]
+    # the gap left by the bad row shows up as a 2-day gap, not a missing link
+    assert q(
+        con,
+        "select gap_days from core.fact_nav_daily "
+        "where scheme_code = 102 and nav_date = '2025-01-16'",
+    ) == [(2,)]
+
+
+def test_dim_date_reads_trading_days_from_equity_navs(built):
+    _, con, *_ = built
+    rows = dict(q(con, "select date_day::varchar, is_trading_day from core.dim_date"))
+    assert rows["2025-01-06"] is True  # Monday
+    assert rows["2025-01-04"] is False  # Saturday: only the liquid fund has a NAV
+    assert rows[HOLIDAY] is False  # weekday holiday
+    assert q(
+        con,
+        "select financial_year, fy_quarter from core.dim_date "
+        "where date_day in ('2025-03-31', '2025-04-01') order by date_day",
+    ) == [
+        ("FY2024-25", 4),
+    ]
+    assert q(
+        con,
+        "select date_day::varchar from core.dim_date "
+        "where is_last_trading_day_of_month and month = 2",
+    ) == [("2025-02-28",)]
+
+
+def test_staging_repairs_isins_and_nav_text(built):
+    _, con, *_ = built
+    got = dict(q(con, "select scheme_code, isin_growth_payout from staging.stg_amfi_daily"))
+    assert got[102] == "INF846K01DQ6"  # lost leading I restored
+    assert got[301] is None  # "-" is not an ISIN
+    navs = dict(q(con, "select scheme_code, nav from staging.stg_amfi_daily"))
+    assert navs[102] == 1021.5 and navs[301] is None
+    assert q(con, "select isin from staging.stg_securities where scheme_code = 102") == [
+        ("INF846K01DQ6",),  # lowercase fixed
+    ]
+
+
+def test_ter_deduplicated_per_fund_and_month(built):
+    _, con, *_ = built
+    assert q(
+        con,
+        "select fund_key, n_source_rows, regular_minus_direct_ter "
+        "from core.fact_ter_monthly order by 1",
+    ) == [
+        ("axis large cap fund", 2, pytest.approx(0.9)),
+        ("axis liquid fund", 1, pytest.approx(0.13)),
+    ]
+
+
+def test_row_counts_cover_every_layer(built):
+    s, *_ = built
+    counts = {model: n for _, model, n, _ in tr.row_counts(s.warehouse_path)}
+    assert counts["nav_archive.nav"] == counts["stg_nav"] == counts["fact_nav_daily"] + 1
+    assert counts["dim_scheme"] == counts["interim.scheme_meta"] == 5
+
+
+def test_unmapped_amfi_label_fails_the_build(built):
+    s, con, tmp, dbt_vars = built
+    con.close()  # release the file so dbt can write to it
+    bad = s.data_dir / "raw/amfi_daily/snapshots/2025-02-28.parquet"
+    duckdb.sql(
+        "copy (select * replace ('Equity Scheme - Space Fund' as section, "
+        "date '2025-02-28' as snapshot_date) "
+        f"from '{(s.data_dir / 'raw/amfi_daily/snapshots/2025-03-31.parquet').as_posix()}' "
+        f"limit 1) to '{bad.as_posix()}' (format parquet)"
+    )
+    try:
+        with pytest.raises(tr.BuildError, match="FAIL or ERROR"):
+            tr.run(s, select="stg_amfi_daily", target_path=tmp / "dbt_target", dbt_vars=dbt_vars)
+    finally:
+        bad.unlink()

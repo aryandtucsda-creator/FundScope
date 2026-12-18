@@ -72,7 +72,9 @@ FundScope/
 │   ├── models/staging/      stg_nav, stg_schemes, stg_securities, stg_ter, stg_flows
 │   ├── seeds/               category_map.csv (AMFI label → canonical category)
 │   ├── models/intermediate/ int_twin_pairs, int_benchmark_map, int_ter_matched
-│   ├── models/marts/        dims, facts, findings
+│   ├── models/marts/        core/ (dims, facts), later findings marts
+│   ├── models/audit/        row counts, review lists
+│   ├── macros/              cleaning rules
 │   └── tests/               custom data tests
 ├── analysis/                notebooks, one per finding
 ├── site/                    dashboard source
@@ -87,15 +89,15 @@ FundScope/
 
 ## 5. Data model (star schema)
 
-**Dimensions**
-- `dim_date` — every calendar day, with trading-day flag, month, quarter, financial year
+**Dimensions** (keyed by natural keys: scheme_code, AMC name, category name — see DECISIONS, P4)
+- `dim_date` — every calendar day, with trading-day flag (read from equity NAVs), first/last trading day of month, quarter, Indian financial year
 - `dim_amc` — fund houses
 - `dim_category` — SEBI categories (Large Cap, Flexi Cap, Gilt, …) with asset class
 - `dim_scheme` — one row per scheme with its **last known** name, AMC and category (P3 found that AMFI's history is relabelled, so there are no true point-in-time categories to keep). Built from `data/interim/scheme_meta.parquet`. Columns: scheme_code, ISIN(s), scheme_name, fund_name, AMC, category, asset_class, vehicle (active/index/etf/fof), plan (direct/regular), option (growth/IDCW…), structure, first/last NAV date, status (active/closed/merged)
 
 **Facts**
 - `fact_nav_daily` — scheme_code, date, nav (grain: one row per scheme per trading day)
-- `fact_ter_monthly` — expense ratio by scheme and month
+- `fact_ter_monthly` — expense ratio by **fund** and month (Regular and Direct side by side); P5 links funds to scheme codes
 - `fact_flows_monthly` — category net flows; scheme AUM where available
 
 **Bridges / maps**
@@ -143,6 +145,8 @@ FundScope/
 - Every scheme in `fact_nav_daily` has exactly one `dim_scheme` row, and every AMFI label is in `category_map`
 - Row counts logged at every stage, so any drop is visible
 
+*Status: all of these run in `dbt build` from P4, except the twin and benchmark checks, which arrive with those models in P5.*
+
 ---
 
 ## 8. Dashboard pages
@@ -165,7 +169,7 @@ Each part ends with: code + tests in the repo, a LEARN.md entry (concepts, why t
 | P1 | Environment + skeleton: conda env, package, CLI, config, repo on GitHub | `fundscope --help` runs; first push done | 1.5 |
 | P2 | NAV archive ingest: download, decompress, SQLite → Parquet, profile | Row counts, date range and scheme count logged | 2 |
 | P3 | Scheme metadata: AMFI master, historical categories, TER; parse plan/option | Every scheme has AMC, category, plan, option | 3 |
-| P4 | dbt warehouse: staging, dims (SCD2), facts, tests | `dbt build` passes all tests | 4 |
+| P4 | dbt warehouse: staging, dims (SCD1, see DECISIONS), facts, tests | `dbt build` passes all tests | 4 |
 | P5 | Matching: direct–regular twins, benchmark map, [RL] proxy tags | Match rates reported; spot-checks pass | 2.5 |
 | P6 | Returns engine: daily, rolling CAGR, SIP + XIRR | Unit tests match hand-calculated examples | 3 |
 | P7 | Core findings: active vs passive (survivorship-corrected), regular cost, TER vs returns | Findings 1–2 in marts + notebook | 5 |

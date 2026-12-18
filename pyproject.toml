@@ -20,7 +20,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.5"]
-dbt = ["dbt-duckdb>=1.8"]
+dbt = ["dbt-duckdb>=1.10"]  # 1.10+: generic-test `arguments:` syntax
 
 [project.scripts]
 fundscope = "fundscope.cli:main"

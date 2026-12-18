@@ -1,0 +1,49 @@
+# FundScope warehouse (P4). Run it with `fundscope build`, which sets the paths below.
+# Layers: seeds + sources -> staging (views, cleaned) -> marts/core (dims + facts, tables)
+#         -> audit (row counts, review lists). P5 adds models/intermediate.
+name: fundscope
+version: "0.4.0"
+config-version: 2
+profile: fundscope
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+clean-targets: ["target", "logs"]
+
+flags:
+  send_anonymous_usage_stats: false
+  partial_parse: true
+
+vars:
+  # A day-on-day NAV move bigger than this is flagged for review (BLUEPRINT §7).
+  large_move_threshold: 0.20
+  # dbt fails if flagged moves exceed this share of all NAV rows (a broken release).
+  large_move_max_share: 0.001
+  # A scheme counts as live if its last NAV is within this many days of the newest NAV.
+  live_within_days: 30
+  # A day is a trading day if at least this share of the surrounding month's peak number
+  # of open-ended equity schemes published a NAV (liquid funds publish on weekends too).
+  trading_day_min_share: 0.5
+
+seeds:
+  fundscope:
+    +schema: seeds
+
+models:
+  fundscope:
+    staging:
+      +materialized: view
+      +schema: staging
+    marts:
+      +materialized: table
+      core:
+        +schema: core
+    audit:
+      +materialized: table
+      +schema: audit
+
+data_tests:
+  fundscope:
+    +store_failures: false

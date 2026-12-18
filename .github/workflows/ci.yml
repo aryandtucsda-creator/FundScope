@@ -1,5 +1,6 @@
 # Runs lint and tests on every push and pull request.
 # The nightly data refresh is a separate workflow (nightly.yml, P11).
+# dbt is installed so tests/test_transform.py can build the warehouse on fixture data.
 name: CI
 
 on:
@@ -16,10 +17,10 @@ jobs:
           python-version: "3.12"
           cache: pip
       - name: Install
-        run: pip install -e ".[dev]"
+        run: pip install -e ".[dev,dbt]"
       - name: Lint
         run: ruff check .
-      - name: Test
+      - name: Test (includes a real dbt build on tiny fixture data)
         run: pytest -q
       - name: CLI smoke test
         run: fundscope --help && fundscope info

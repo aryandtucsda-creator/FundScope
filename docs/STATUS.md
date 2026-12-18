@@ -19,11 +19,14 @@
   59 tests passing. Details and caveats in DATA_PROFILE.md (P3 section).
   Fixed on the way: deleting the 1.2 GB `funds.db` now retries when Windows reports it locked (WinError 32 on one laptop run), then warns instead of crashing.
 
+- **P4 — dbt warehouse (built and tested 17 Dec; laptop run pending):** `fundscope build` runs `dbt build` on the ingest output — 1 seed, 6 staging views, 6 core tables (`dim_date`, `dim_amc`, `dim_category`, `dim_scheme`, `fact_nav_daily`, `fact_ter_monthly`), 2 audit tables, **67 data tests, all passing** on the full data (~75 s, 37.5 M NAV rows, warehouse ≈ 550 MB). Row counts print after every build. New: `--select`, `--docs`. 70 pytest tests, including a real dbt build on fixture data that now runs in CI. Findings in DATA_PROFILE.md (P4 section).
+
 ## Waiting on Aryan
-- Commit and push `P3: scheme metadata`; check CI is green
+- Run P4 on the laptop: `pip install -e ".[dev,dbt]"`, `pytest -q`, `fundscope build` (expect `PASS=82 WARN=0 ERROR=0`)
+- Commit and push `P4: dbt warehouse`; check CI is green (it now installs dbt, so the first run takes a minute longer)
 
 ## Next
-- **P4 — dbt warehouse** (BLUEPRINT.md §9): staging, dims, facts, tests. `category_map.csv` is already in `transform/seeds/`; `dim_scheme` is now one row per scheme (see DECISIONS, 17 Dec)
+- **P5 — Matching** (BLUEPRINT.md §9): `int_twin_pairs` (direct ↔ regular on `fund_key` + AMC), `int_benchmark_map`, `int_ter_matched` (TER `fund_key` → schemes), [RL] proxy tags; tell merged from matured among `closed` schemes; equity funds with only the legacy "Growth" label
 
 ## Open questions carried forward
 - 1,381 equity funds closed before 2018 only have AMFI's old "Growth" label (no large/mid/small). P5: infer sub-category from names (Bluechip, Top 100, Midcap…) or keep them out of category-level findings and say so.
@@ -36,4 +39,6 @@
 
 ## Notes
 - An empty `data/` folder exists in the project (git-ignored, harmless).
+- `transform/target/` and `transform/logs/` were first written by Claude's test run (git-ignored); the laptop's first `fundscope build` simply re-parses and overwrites them.
+- dbt-duckdb keeps its DuckDB connection open until the process ends; `transform.py` closes it after each run. If a build ever says the file is locked, close any notebook or DB tool that has `fundscope.duckdb` open.
 - `securities.type`: 0 = growth / IDCW payout ISIN, 1 = IDCW reinvestment ISIN (from the archive README; P2 open question closed).

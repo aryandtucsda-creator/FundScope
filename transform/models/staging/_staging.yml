@@ -1,0 +1,80 @@
+version: 2
+
+models:
+  - name: stg_nav
+    description: NAVs typed and cleaned. Invalid rows stay, flagged by is_valid.
+    columns:
+      - name: scheme_code
+        data_tests: [not_null]
+      - name: nav_date
+        description: Null only if the source date could not be read (then is_valid = false).
+      - name: is_valid
+        description: NAV is a positive number, and the date and scheme code are present.
+        data_tests: [not_null]
+
+  - name: stg_schemes
+    columns:
+      - name: scheme_code
+        data_tests: [unique, not_null]
+
+  - name: stg_securities
+    columns:
+      - name: isin
+        description: Repaired, shape-checked ISIN; null if it could not be repaired.
+        data_tests:
+          - unique
+      - name: scheme_code
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_schemes')
+                field: scheme_code
+      - name: isin_role
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [growth_or_payout, idcw_reinvest]
+
+  - name: stg_scheme_meta
+    columns:
+      - name: scheme_code
+        data_tests: [unique, not_null]
+      - name: category
+        data_tests: [not_null]
+      - name: amc_name
+        data_tests: [not_null]
+      - name: amfi_section
+        description: The AMFI label the category came from; must be in the category_map seed.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('category_map')
+                field: section
+
+  - name: stg_amfi_daily
+    columns:
+      - name: section
+        description: Every AMFI label must be mapped in category_map; a new label fails the build.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('category_map')
+                field: section
+      - name: scheme_code
+        data_tests: [not_null]
+
+  - name: stg_ter
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [month_start, fund_key]
+    columns:
+      - name: layout
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [v1, v2]
+      - name: n_source_rows
+        description: How many tracker rows had this fund name in this month (1 = no duplicate).

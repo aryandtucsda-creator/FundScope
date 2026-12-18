@@ -1,0 +1,44 @@
+version: 2
+
+# Every source is a Parquet file written by `fundscope ingest`. dbt-duckdb reads them in
+# place through `external_location`; FUNDSCOPE_DATA_DIR is set by `fundscope build`.
+sources:
+  - name: nav_archive
+    description: historical-mf-data SQLite release, converted to Parquet in P2 (raw, unchanged).
+    tables:
+      - name: nav
+        description: One row per scheme per NAV date. `nav` is numeric; `nav_raw` keeps any text SQLite held.
+        config:
+          external_location: "read_parquet('{{ env_var('FUNDSCOPE_DATA_DIR', '../data') }}/raw/nav_archive/nav.parquet')"
+      - name: schemes
+        description: Scheme code and name as the archive lists them (includes 626 schemes with no NAV).
+        config:
+          external_location: "read_parquet('{{ env_var('FUNDSCOPE_DATA_DIR', '../data') }}/raw/nav_archive/schemes.parquet')"
+      - name: securities
+        description: ISIN -> scheme code. type 0 = growth / IDCW payout ISIN, 1 = IDCW reinvestment ISIN.
+        config:
+          external_location: "read_parquet('{{ env_var('FUNDSCOPE_DATA_DIR', '../data') }}/raw/nav_archive/securities.parquet')"
+
+  - name: amfi_daily
+    description: AMFI's raw daily reports (P3), one Parquet file per sampled day.
+    tables:
+      - name: snapshots
+        description: Every row of each sampled report, tagged with the AMC and category heading above it.
+        config:
+          external_location: "read_parquet('{{ env_var('FUNDSCOPE_DATA_DIR', '../data') }}/raw/amfi_daily/snapshots/*.parquet', union_by_name = true)"
+
+  - name: ter
+    description: Monthly TER snapshots from the india-mutual-fund-ter-tracker git history (P3).
+    tables:
+      - name: ter_monthly
+        description: One row per fund per month, Regular and Direct side by side. Layout v1 to Mar 2026, v2 from Apr 2026.
+        config:
+          external_location: "read_parquet('{{ env_var('FUNDSCOPE_DATA_DIR', '../data') }}/raw/ter/ter_monthly.parquet')"
+
+  - name: interim
+    description: Derived by Python in P3 (metadata/build.py).
+    tables:
+      - name: scheme_meta
+        description: One row per scheme - last known name, AMC, canonical category, plan, option, NAV span.
+        config:
+          external_location: "read_parquet('{{ env_var('FUNDSCOPE_DATA_DIR', '../data') }}/interim/scheme_meta.parquet')"

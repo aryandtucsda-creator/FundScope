@@ -1,0 +1,33 @@
+version: 2
+
+seeds:
+  - name: category_map
+    description: >
+      Hand-made map from every AMFI category label (three generations: legacy, sebi2017,
+      amfi2025) to one canonical category, asset class and vehicle. Shared with Python (P3).
+    config:
+      column_types:
+        section: varchar
+        era: varchar
+        asset_class: varchar
+        category: varchar
+        vehicle: varchar
+        note: varchar
+    columns:
+      - name: section
+        description: The label exactly as AMFI prints it above a block of schemes.
+        data_tests: [unique, not_null]
+      - name: era
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [legacy, sebi2017, amfi2025]
+      - name: category
+        data_tests: [not_null]
+      - name: vehicle
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [active, index, etf, fof]
+      - name: asset_class
+        description: Blank where the label mixes asset classes (index funds, FoFs, "Other ETFs").
