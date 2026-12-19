@@ -66,17 +66,18 @@ FundScope/
 │   ├── config.py            paths and settings (data folder can live anywhere)
 │   ├── ingest/              nav_archive.py, amfi_daily.py, ter.py, flows.py
 │   ├── metadata/            parse.py (plan/option from names), build.py (scheme_meta)
-│   ├── metrics/             returns.py, xirr.py, risk.py, stats.py
+│   ├── metrics/             returns.py, xirr.py, findings.py, risk.py, stats.py
+│   ├── analysis.py          notebook helpers: read-only warehouse, house style, figures
 │   └── export/              site_data.py
 ├── transform/               dbt project
 │   ├── models/staging/      stg_nav, stg_schemes, stg_securities, stg_ter, stg_flows
 │   ├── seeds/               category_map.csv (AMFI label → canonical category)
 │   ├── models/intermediate/ int_twin_pairs, int_benchmark_map, int_ter_matched
-│   ├── models/marts/        core/ (dims, facts), later findings marts
+│   ├── models/marts/        core/ (dims, facts), returns/ (P6), findings/ (P7)
 │   ├── models/audit/        row counts, review lists
 │   ├── macros/              cleaning rules
 │   └── tests/               custom data tests
-├── analysis/                notebooks, one per finding
+├── analysis/                notebooks, one per finding; figures/ (PNG charts)
 ├── site/                    dashboard source
 ├── tests/                   pytest for Python code
 ├── data/                    git-ignored: raw/, interim/, warehouse/
@@ -113,14 +114,17 @@ FundScope/
 - `fact_nav_monthly` — month-end price (last NAV ≤ month end, ≤ 7 days old) and SIP price (first NAV ≥ the 1st) per class and month
 - `fact_sip_cashflows` → `mart_sip_returns` — trailing 1/3/5/10-year ₹10,000 SIPs; XIRR in a dbt Python model
 
-**Marts (findings)**
-- `mart_rolling_returns` — 1/3/5/10-year rolling CAGR per share class, every month-end start (P6)
-- `mart_active_vs_passive` — % beating benchmark by category and window, with and without closed funds
-- `mart_regular_cost` — ₹ gap on a ₹10,000 SIP, by fund and category
-- `mart_risk_metrics` — alpha, beta, Sharpe, Sortino, max drawdown
-- `mart_skill_luck` — bootstrap p-values with false-discovery-rate correction
-- `mart_persistence` — quartile transition matrices
-- `mart_behaviour_gap` — time-weighted vs money-weighted returns by category
+**Findings layer (P7, schema `findings`)**
+- `fact_active_vs_passive` → `mart_active_vs_passive` — Finding 1: each open-ended active equity fund (one class per fund and plan) vs its category's index fund, same plan, every rolling 1/3/5/10-year window; status survived / closed / gap; summary per plan × peer group × window, survivorship-corrected and survivors-only
+- `dim_regular_cost_pair` → `fact_regular_cost_cashflows` → `mart_regular_cost` (dbt Python, XIRR) → `mart_regular_cost_by_category` — Finding 2: the same ₹10,000 SIP in both plans of each twin pair (3/5/10 years and the full run), with the whole-life exclusion check and the NAV-gap-vs-TER-gap check
+- `fact_ter_vs_returns` → `mart_ter_vs_returns` — TER in the start month vs the next 1/3-year CAGR, within peer groups (plan × category × month): TER fifths, Spearman's rho, within-group slope
+- `mart_headlines` — one row per headline number, printed by `fundscope build`, read by the site's home page
+
+**Marts still to build**
+- `mart_risk_metrics` — alpha, beta, Sharpe, Sortino, max drawdown (P8)
+- `mart_skill_luck` — bootstrap p-values with false-discovery-rate correction (P8)
+- `mart_persistence` — quartile transition matrices (P8)
+- `mart_behaviour_gap` — time-weighted vs money-weighted returns by category (P9)
 
 ---
 
@@ -131,9 +135,12 @@ FundScope/
 | Daily return | ln(NAV(t) / NAV(t−1)) between consecutive NAVs, after screening (bad NAV, rebase, equity outlier); compounded into `adj_nav` |
 | Rolling CAGR | (end / start)^(365 / days) − 1 on a month-end grid, for every start month; both prices ≤ 7 days old |
 | SIP value / XIRR | ₹10,000 at the first NAV on/after the 1st of each month, valued at the month-end price; XIRR by Newton + bisection (365-day year, as Excel) |
-| Beat the benchmark | Fund's rolling CAGR > index fund's over the same window |
-| Survivorship | Closed and merged funds stay in the denominator for the windows they existed |
-| Regular-plan cost | SIP value (direct) − SIP value (regular) for the same fund |
+| Beat the benchmark | Fund's rolling CAGR > the category index fund's (same plan) over the same window; one class per fund and plan; open-ended funds only |
+| Survivorship | SPIVA's rule: the denominator is every fund alive at the window's start; a fund that closes before the end counts as not beating (its return to its last NAV is kept beside the benchmark's) |
+| Scorecard summary | Average share over start months (each start month = one investor), start months with ≥ 5 funds; plus the latest window |
+| Regular-plan cost | Same SIP, same months, both plans valued on the same month end: SIP value (direct) − SIP value (regular); median over funds whose SIP runs to the last month |
+| Twin check | Yearly NAV gap of twins vs their average TER gap, Apr 2023 – Mar 2026 (should be equal) |
+| TER vs returns | TER in the start month vs next 1/3-year CAGR, centred on the peer-group mean (plan × category × month); TER fifths (ntile), Spearman's rho with average ranks, pooled within-group slope |
 | Alpha / beta | OLS regression of fund excess returns on benchmark excess returns |
 | Risk-free rate | Overnight/liquid fund returns as a proxy (decided in P8) |
 | Sharpe / Sortino | Mean excess return ÷ volatility (Sortino: downside volatility only) |
@@ -155,7 +162,9 @@ FundScope/
 - Every growth-like NAV row reaches `fact_return_daily`; `adj_nav` equals the NAV until the first fix; fixes stay rare (P6)
 - Rolling and SIP marts agree with the Python reference functions (pytest on fixtures in CI)
 
-*Status: all of these run in `dbt build` (twin and benchmark checks since P5, plus a hand-checked twin seed and minimum match-rate tests; returns checks since P6).*
+- Findings (P7): a beat implies survival; closed funds keep an exit date; each twin pair once; the pair SIPs equal the P6 SIP mart wherever their months coincide; twins' NAV gap matches their TER gap (median ≤ 0.05 points); excluded pairs ≤ 1 %; findings marts agree with `fundscope.metrics.findings` (pytest on fixtures)
+
+*Status: all of these run in `dbt build` (twin and benchmark checks since P5, plus a hand-checked twin seed and minimum match-rate tests; returns checks since P6; findings checks since P7).*
 
 ---
 

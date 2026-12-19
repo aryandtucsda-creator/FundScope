@@ -2,9 +2,10 @@
 # Layers: seeds + sources -> staging (views, cleaned) -> marts/core (dims + facts, tables)
 #         -> intermediate (matching: twins, TER links, benchmarks, proxies; P5)
 #         -> marts/returns (screened daily returns, month-end prices, rolling CAGR; P6)
+#         -> marts/findings (active vs passive, regular-plan cost, TER vs returns; P7)
 #         -> audit (row counts, match rates, review lists).
 name: fundscope
-version: "0.6.0"
+version: "0.7.0"
 config-version: 2
 profile: fundscope
 
@@ -78,6 +79,28 @@ vars:
   # 5 %/yr; growth classes trail by over 2.5 %/yr in 0.5 % of cases).
   return_sibling_min_days: 365
   return_payout_drift: 0.025
+  # Findings (P7). A start month enters a summary only if at least this many funds were
+  # alive in the peer group: the share of 1 or 2 funds beating an index says little.
+  findings_min_funds: 5
+  # Finding 2: SIP windows for the regular-vs-direct comparison, and the shortest full run
+  # (every month both plans had a SIP price) worth reporting. Direct plans began on
+  # 1 Jan 2013 (SEBI); 'since_2013' summaries use pairs whose full run starts that month.
+  regular_cost_window_months: [36, 60, 120]
+  regular_cost_min_full_months: 12
+  direct_plans_start: '2013-01-01'
+  # A pair whose direct plan trails its regular plan by more than this a year over their
+  # whole shared life is a wrong pair or a payout class labelled growth: excluded.
+  regular_cost_max_direct_lag: 0.005
+  regular_cost_min_check_days: 365
+  # TER check window: month-end prices of `ter_check_from` and `ter_check_to`, TERs of the
+  # months in between - Apr 2023 to Mar 2026, all of TER layout v1 (SEBI changed what
+  # "Total TER" includes in Apr 2026, so the two layouts are never mixed).
+  ter_check_from: '2023-03-01'
+  ter_check_to: '2026-03-01'
+  # TER vs returns: windows after each TER month, and the smallest peer group (plan x
+  # category x start month) worth ranking into fifths.
+  ter_window_months: [12, 36]
+  ter_min_peers: 10
 
 seeds:
   fundscope:
@@ -94,6 +117,8 @@ models:
         +schema: core
       returns:
         +schema: returns
+      findings:
+        +schema: findings
     intermediate:
       +materialized: table
       +schema: intermediate

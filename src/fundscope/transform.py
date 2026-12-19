@@ -2,7 +2,8 @@
 
 `fundscope build` = check the inputs exist -> point dbt at them -> `dbt build` (seeds,
 models and data tests in dependency order) -> print row counts from audit_row_counts
-and the P5 match rates and P6 return coverage from audit_match_rates.
+and the P5 match rates and P6 return coverage from audit_match_rates, then the P7
+headline findings from findings.mart_headlines.
 dbt runs in this Python process through its programmatic API (dbtRunner), so the
 command works the same on Windows, in CI and in the nightly job.
 """
@@ -153,10 +154,10 @@ def _log_counts(warehouse: Path) -> None:
         log.warning("could not read audit.audit_row_counts: %s", exc)
         return
     log.info("Row counts (audit.audit_row_counts):")
-    log.info("  %-10s %-24s %14s %10s", "layer", "model", "rows", "schemes")
+    log.info("  %-10s %-29s %14s %10s", "layer", "model", "rows", "schemes")
     for layer, model, n_rows, n_schemes in rows:
         schemes = f"{n_schemes:,}" if n_schemes else "-"
-        log.info("  %-10s %-24s %14s %10s", layer, model, f"{n_rows:,}", schemes)
+        log.info("  %-10s %-29s %14s %10s", layer, model, f"{n_rows:,}", schemes)
 
 
 def match_rates(warehouse: Path) -> list[tuple[str, str, int, int]]:
@@ -186,6 +187,41 @@ def _log_match_rates(warehouse: Path) -> None:
         else:
             share = f"{pct:5.1f} %"
         log.info("  %-10s %s  %s of %s  %s", area, share, f"{matched:,}", f"{eligible:,}", measure)
+
+
+def headlines(warehouse: Path) -> list[tuple[str, str, str, float, str, str]]:
+    import duckdb
+
+    with duckdb.connect(str(warehouse), read_only=True) as con:
+        return con.sql(
+            "select finding, key, label, value, unit, detail from findings.mart_headlines "
+            "order by position"
+        ).fetchall()
+
+
+def format_value(value: float, unit: str) -> str:
+    """A headline value as a reader would write it: 41.5 %, Rs 1.64 lakh, 1.15 % a year."""
+    if unit == "share":
+        return f"{100 * value:.1f} %"
+    if unit == "rupees":
+        return f"Rs {value / 1e5:.2f} lakh" if abs(value) >= 1e5 else f"Rs {value:,.0f}"
+    if unit == "rate":
+        return f"{100 * value:+.2f} % a year"
+    if unit == "points":
+        return f"{value:.3f} points"
+    return f"{value:g}"
+
+
+def _log_headlines(warehouse: Path) -> None:
+    try:
+        rows = headlines(warehouse)
+    except Exception as exc:  # a report, not part of the build
+        log.warning("could not read findings.mart_headlines: %s", exc)
+        return
+    log.info("Headline findings (findings.mart_headlines):")
+    for finding, _key, label, value, unit, detail in rows:
+        log.info("  %-4s %-17s %s", finding, format_value(value, unit), label)
+        log.info("       %-17s %s", "", detail)
 
 
 def run(
@@ -223,3 +259,4 @@ def run(
     if not select:
         _log_counts(settings.warehouse_path)
         _log_match_rates(settings.warehouse_path)
+        _log_headlines(settings.warehouse_path)

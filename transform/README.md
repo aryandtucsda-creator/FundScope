@@ -1,7 +1,7 @@
 # FundScope warehouse (dbt + DuckDB)
 
 Built by `fundscope build`, which points dbt at `data/` and runs `dbt build`: the seeds,
-every model and all 129 data tests, in dependency order. About 2 minutes on the full
+every model and all 160 data tests, in dependency order. About 2 minutes on the full
 data (37.5 M NAV rows); the result is one file, `data/warehouse/fundscope.duckdb` (~1.25 GB
 when built fresh).
 
@@ -22,14 +22,20 @@ models/intermediate/ (tables)   int_scheme_enriched, int_twin_candidates, int_tw
 models/marts/returns/ (tables)  fact_return_daily, dim_return_basis, fact_nav_monthly,
                                 mart_rolling_returns, fact_sip_cashflows,
                                 mart_sip_returns (a dbt Python model: XIRR)  returns (P6)
+models/marts/findings/ (tables) fact_active_vs_passive, mart_active_vs_passive,
+                                dim_regular_cost_pair, fact_regular_cost_cashflows,
+                                mart_regular_cost (Python: XIRR), mart_regular_cost_by_category,
+                                fact_ter_vs_returns, mart_ter_vs_returns,
+                                mart_headlines                               findings (P7)
 models/audit/     (tables)      audit_row_counts, audit_match_rates, qa_nav_large_moves,
                                 qa_return_anomalies
 macros/cleaning.sql             NAV-text, ISIN and fund-name cleaning rules
 tests/generic/                  unique_combination_of_columns, expression_is_true
-tests/*.sql                     cross-table checks (row counts survive, trading days...)
+tests/*.sql                     cross-table checks (row counts survive, trading days, the
+                                P7 SIPs agree with P6's, twins' NAV gap = TER gap...)
 ```
 
-Schemas in the DuckDB file: `seeds`, `staging`, `core`, `intermediate`, `returns`, `audit`.
+Schemas in the DuckDB file: `seeds`, `staging`, `core`, `intermediate`, `returns`, `findings`, `audit`.
 
 ## Useful commands
 ```bat
@@ -52,4 +58,7 @@ Thresholds (`dbt_project.yml` → `vars`): large NAV move 20 %, live = NAV in th
 (400-day window, 0.2 % daily tolerance, 90 % of days tracking) and TER rename linking;
 returns screening (spike, rebase, 20 % / 40 % outlier vs the market), month-end staleness
 (7 days), rolling and SIP windows (12/36/60/120 months), the payout test (2.5 %/yr behind
-a growth sibling) and the 365-day year.
+a growth sibling) and the 365-day year; findings (P7): at least 5 funds per start month,
+SIP windows for the regular-plan cost (3/5/10 years + the full run since 2013), the 0.5 %/yr
+twin exclusion test, the TER check months (Apr 2023 - Mar 2026), and TER-vs-returns windows
+(1 and 3 years) with at least 10 peers.

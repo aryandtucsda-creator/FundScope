@@ -31,6 +31,15 @@
     ('5 returns', 'mart_rolling_returns',   ref('mart_rolling_returns'),          'scheme_code'),
     ('5 returns', 'fact_sip_cashflows',     ref('fact_sip_cashflows'),            'scheme_code'),
     ('5 returns', 'mart_sip_returns',       ref('mart_sip_returns'),              'scheme_code'),
+    ('6 findings', 'fact_active_vs_passive', ref('fact_active_vs_passive'),       'scheme_code'),
+    ('6 findings', 'mart_active_vs_passive', ref('mart_active_vs_passive'),       'null'),
+    ('6 findings', 'dim_regular_cost_pair',  ref('dim_regular_cost_pair'),        'direct_code'),
+    ('6 findings', 'fact_regular_cost_cashflows', ref('fact_regular_cost_cashflows'), 'direct_code'),
+    ('6 findings', 'mart_regular_cost',      ref('mart_regular_cost'),            'direct_code'),
+    ('6 findings', 'mart_regular_cost_by_category', ref('mart_regular_cost_by_category'), 'null'),
+    ('6 findings', 'fact_ter_vs_returns',    ref('fact_ter_vs_returns'),          'scheme_code'),
+    ('6 findings', 'mart_ter_vs_returns',    ref('mart_ter_vs_returns'),          'null'),
+    ('6 findings', 'mart_headlines',         ref('mart_headlines'),               'null'),
 ] %}
 
 {% for layer, name, relation, scheme_col in layers %}

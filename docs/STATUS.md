@@ -1,6 +1,6 @@
 # Status
 
-*Last updated: 18 Dec 2026 (P6)*
+*Last updated: 19 Dec 2026 (P7)*
 
 ## Done
 - Stage 1: idea chosen — FundScope first, then NyayaLens
@@ -39,21 +39,33 @@
   - `fundscope build` now also prints return coverage. Details in DATA_PROFILE.md (P6).
   - Fixed on the way: market comparison over the fund's own span (a 7-day step had been compared with a 1-day market move); tie-break so every build picks the same sibling.
 
+- **P7 — Core findings (built 19 Dec in Claude's sandbox on the laptop's exact data, release v2026.12.17; laptop run pending):** new `findings` schema, 9 models + 3 singular tests, +31 data tests (**160 in all, 205 dbt nodes**), a few seconds of extra build time. **112 pytest tests** (+15). Three notebooks in `analysis/` with charts in `analysis/figures/`. `fundscope build` now ends with the headline findings.
+  - **Finding 1 — active vs passive** (`fact_active_vs_passive` → `mart_active_vs_passive`): every open-ended active equity fund vs its category's index fund (same plan), rolling 1/3/5/10-year windows, **survivorship-corrected the SPIVA way** (a fund that closed stays in the denominator). Large-cap regular plans, 10 years: **41.5 %** beat the Nifty 50 index fund — **59.2 %** if closed funds are forgotten (30 % closed). Direct: 52.5 %. Mid caps worst (36 % over 3 years). Nifty 100 robustness check moves shares by a few points.
+  - **Finding 2 — regular-plan cost** (`dim_regular_cost_pair` → `fact_regular_cost_cashflows` → `mart_regular_cost` [dbt Python, XIRR] → `mart_regular_cost_by_category`): the same Rs 10,000 SIP in both plans of 5,484 twin pairs. Active equity, 10 years (Rs 12 lakh in): regular ends **Rs 1.64 lakh** behind (6.0 %, **1.15 %/yr**); since Jan 2013: **Rs 4.29 lakh** (8.1 %). Direct ahead in every pair. **Check:** twins' NAV gap = their TER gap (median difference 0.004 points), now a dbt test.
+  - **TER vs returns** (`fact_ter_vs_returns` → `mart_ter_vs_returns`): within peer groups, costlier funds did not earn more — direct plans' costliest fifth −0.48 points/yr vs peers, cheapest +0.30, rho −0.09; regular plans flat. Short record (TER from Apr 2023).
+  - `mart_headlines` (printed by `fundscope build`, read by the site in P10); `src/fundscope/metrics/findings.py` (reference functions: `share_beating`, `twin_sip_gap`, `spearman`, 10 hand-calculated tests); `src/fundscope/analysis.py` (notebook helpers: read-only warehouse, house style, palette).
+  - **Checks:** SQL = Python on fixtures in CI and on the full data (1,619 fund-windows, 300 pair-windows to 1e-15, 40 peer groups); two builds of the same SIP (P6 and P7 marts) agree; repeat builds identical up to floating-point rounding. Details: DATA_PROFILE.md (P7).
+  - Fixed on the way: an as-of join planned as a 100 s scan (now a banded join, under 1 s); a pooled median that sat on exact zeros (now peer-mean centring + percentiles).
+  - CI fixtures: a second Large Cap direct fund (105) that is merged away mid-February, the benchmark index fund now grows slower than 101, and the regular twin (102) slower than its direct plan — existing P4-P6 expectations updated for the extra fund.
+
 ## Waiting on Aryan
-- Nothing (P6 pushed, CI green). `Claude outputs/` is now in `.gitignore`.
+- **Run P7 on the laptop** (steps in the P7 chat): install the `analysis` extra, `fundscope build`, `pytest -q`, open the three notebooks and *Run All*, then commit and push. Expected: 205 nodes pass, 112 tests pass, the headline lines match DATA_PROFILE.md (P7) exactly.
+- `Claude outputs/_transfer/fs_raw.tar` (75 MB) is a copy of your raw AMFI/TER files that Claude used to rebuild your exact warehouse; it is git-ignored and can be deleted.
 
 ## Next
-- **P7 — Core findings** (BLUEPRINT.md §9): active vs passive (survivorship-corrected), regular-plan cost in ₹, TER vs returns. Inputs are ready: `mart_rolling_returns` (filter `is_total_return`), `fact_nav_monthly` (SIP prices for regular-vs-direct pairs since 2013), `int_twin_pairs`, `int_benchmark_map`, `int_ter_matched`.
+- **P8 — Risk + statistics** (BLUEPRINT §9): alpha/beta, Sharpe, Sortino, drawdown (`mart_risk_metrics`), skill vs luck (bootstrap + Benjamini–Hochberg), persistence (quartile transition matrices). Inputs: `fact_return_daily` (daily screened returns), `fact_nav_monthly`, `fact_active_vs_passive` (peer groups, benchmarks), liquid-fund returns for the risk-free rate. Also: significance for TER vs returns.
 
 ## Open questions carried forward
-- **Benchmark history is short outside Large Cap (P7).** Index funds for Midcap 150, Smallcap 250 and Nifty 500 only start in Sep 2019 (LargeMidcap 250 Dec 2021, Multicap Aug 2024, most sector indices 2022-24). Large Cap has 2006 onwards. So 5- and 10-year "beat the benchmark" windows exist only for Large Cap. Options for P7: accept and say so; splice the Nifty 50 fund in as a broad-market proxy before 2019 (flagged); or add official NSE index (TRI) history if a source with permissive terms exists.
+- **SPIVA comparison (P12):** our shares of active funds beating are higher than SPIVA India's (benchmark = index fund with fees, not the TRI; SPIVA's large-cap benchmark is broader; our non-large-cap history starts Sep 2019). P12 lines them up report by report.
+- **Benchmark history is short outside Large Cap** — decided in P7: accepted and stated, no splicing (DECISIONS 19 Dec). Revisit only if a permissively licensed NSE TRI history turns up.
+- **JM Mid Cap Fund** is the one TER-check outlier (NAV gap 1.71 points vs TER gap 0.44): probably a TER row matched to the wrong scheme. Check in P12.
+- **TER vs returns** rests on Apr 2023 – Nov 2026 only (one regime, overlapping windows): P8 adds significance tests before it is called a finding.
 - 782 legacy "Growth" funds have names that say nothing about size (closed-ended series, "Opportunities", "Equity Fund"): they stay out of category findings (`category_source = unknown_legacy`) but stay in fund-level counts.
 - Unknown-option classes (1,544 with NAVs): 1,110 have no growth sibling to check against and are *assumed* growth (mostly ETFs and FMPs). If a finding leans on them, say so; `dim_return_basis.return_basis` tells them apart.
-- 1,885 TER fund-months (3.4 % of 2023-25) remain unmatched — mostly old names whose rename changed the TER by more than 0.15 points the same month. Finding 4 uses matched rows only; say so.
-- **P7:** exclude the 6 growth twin pairs whose direct plan trails regular over their whole shared life (list in DATA_PROFILE.md P6); compute that check from `adj_nav`, not the P5 400-day drift.
-- **P7, survivorship:** `mart_rolling_returns` only holds complete windows. A fund that closed mid-window needs its return up to its last NAV (`fact_nav_monthly`) so it still counts in the denominator.
-- SIPs ignore stamp duty (0.005 % since Jul 2020) and exit loads — the same for both plans, so the regular-vs-direct gap is unaffected; mention on the methodology page.
-- TER history only starts April 2023, and SEBI changed what "Total TER" includes in April 2026 (average direct TER 0.46 % → 0.62 % overnight). Finding 4 must compare within one layout.
+- 1,885 TER fund-months (3.4 % of 2023-25) remain unmatched; TER vs returns uses matched rows only.
+- SIPs ignore stamp duty (0.005 % since Jul 2020) and exit loads — the same for both plans, so the regular-vs-direct gap is unaffected; mention on the methodology page (P10).
+- TER history only starts April 2023, and SEBI changed what "Total TER" includes in April 2026 (average direct TER 0.46 % → 0.62 % overnight). Everything in P7 uses layout v1 only.
+- 'All covered equity' pools every fund against its own benchmark, so before Sep 2019 it is Large Cap only; the site (P10) should say so next to it.
 
 ## Blockers
 - None
@@ -64,5 +76,6 @@
 - `transform/target/` and `transform/logs/` were first written by Claude's test run (git-ignored); the laptop's first `fundscope build` simply re-parses and overwrites them.
 - dbt-duckdb keeps its DuckDB connection open until the process ends; `transform.py` closes it after each run. If a build ever says the file is locked, close any notebook or DB tool that has `fundscope.duckdb` open.
 - `securities.type`: 0 = growth / IDCW payout ISIN, 1 = IDCW reinvestment ISIN (from the archive README; P2 open question closed).
-- The warehouse file grows with each rebuild (DuckDB reuses freed space only partly): ~1.25 GB fresh after P6. Delete `data/warehouse/fundscope.duckdb` and run `fundscope build` to compact it.
+- The warehouse file grows with each rebuild (DuckDB reuses freed space only partly): ~1.25 GB fresh after P6 (P7 adds ~1.1 M cash-flow rows, a little more). Delete `data/warehouse/fundscope.duckdb` and run `fundscope build` to compact it.
+- A notebook holds the warehouse open (read-only). Close it or restart its kernel before `fundscope build`, or the build cannot write the file.
 - `transform/models/marts/returns/mart_sip_returns.py` is a dbt Python model: it imports the installed `fundscope` package, so `pip install -e .` must have been run in the venv dbt uses (it has, if `fundscope build` works).

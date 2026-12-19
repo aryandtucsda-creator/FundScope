@@ -221,3 +221,76 @@ Windows run from Apr 2006 starts to Nov 2026 ends (data ends 16 Dec 2026, so Dec
 
 ## P5 review list closed: twins where direct trails regular
 Of the 146 NAV-confirmed pairs flagged `direct_lags_regular`, **138 are IDCW pairs** — payouts in the first 400 days, as suspected; findings don't use IDCW classes. Of the **8 growth pairs**, 2 resolve over the full shared life on the screened index (Quant Focused, Tata Silver ETF FoF: direct ahead by 0.9 %/yr and 0.02 %/yr). **6 still show direct trailing** (ABSL Government Securities −27 %/yr to 2015, HDFC Quarterly Interval −18 %, LIC Floater MIP −6 %, JM Liquid −5.5 %, Kotak Aggressive Hybrid −2.7 %, Tata Fixed Income Portfolio −0.7 %): a wrong pair or a payout class labelled growth. P7 excludes them from Finding 2.
+
+---
+
+# Data profile — core findings (P7)
+
+*First build of `models/marts/findings/`, 19 Dec 2026, on release v2026.12.17 (data to 16 Dec 2026): 9 models (one a dbt Python model), 31 new data tests (**160 in all, 205 dbt nodes**), all passing; a few seconds on top of the P6 build. Every number below is rebuilt by `fundscope build`; the headline ones are printed at the end of the run (`findings.mart_headlines`). Charts: `analysis/figures/`.*
+
+## Row counts
+| Model | Rows | Notes |
+|---|---|---|
+| fact_active_vs_passive | 113,338 | 1,164 funds x plan; 104,663 survived · 8,671 closed · 4 gap |
+| mart_active_vs_passive | 88 | plan x peer group x window |
+| dim_regular_cost_pair | 5,497 | 5,484 included; 966 with the TER check |
+| fact_regular_cost_cashflows → mart_regular_cost | 1,107,680 → 10,228 | 4,865 pairs with at least one window |
+| mart_regular_cost_by_category | 216 | |
+| fact_ter_vs_returns → mart_ter_vs_returns | 19,657 → 20 | 588 share classes |
+| mart_headlines | 10 | |
+
+## Finding 1 — share of active funds beating their category's index fund
+Survivorship-corrected, averaged over every rolling window (start month); *survivors* = the same counting survivors only; *latest* = the window ending Nov 2026.
+
+| Plan | Peer group | Window | Windows from | Avg funds | Beat | Survivors only | Still alive | Latest |
+|---|---|---|---|---|---|---|---|---|
+| regular | Large Cap | 1 yr | Apr 2006 | 29 | 51.4 % | 52.9 % | 96.7 % | 84.8 % |
+| regular | Large Cap | 3 yr | Apr 2006 | 29 | 51.3 % | 56.4 % | 90.0 % | 76.7 % |
+| regular | Large Cap | 5 yr | Apr 2006 | 29 | 47.5 % | 55.9 % | 83.9 % | 51.5 % |
+| regular | Large Cap | **10 yr** | Apr 2006 | 28 | **41.5 %** | **59.2 %** | 69.7 % | 21.9 % |
+| direct | Large Cap | 10 yr | Jan 2013 | 31 | 52.5 % | 75.3 % | 69.9 % | 43.3 % |
+| direct | Mid Cap | 3 yr | Sep 2019 | 26 | 36.0 % | 41.0 % | 86.4 % | 78.6 % |
+| direct | Small Cap | 3 yr | Sep 2019 | 23 | 52.8 % | 57.9 % | 91.3 % | 64.0 % |
+| direct | Flexi Cap | 3 yr | Sep 2019 | 28 | 57.0 % | 58.5 % | 97.5 % | 78.4 % |
+| direct | ELSS | 3 yr | Sep 2019 | 38 | 58.2 % | 67.4 % | 86.3 % | 67.6 % |
+| direct | All covered equity | 3 yr | Jan 2013 | 120 | 53.9 % | 58.9 % | 91.5 % | 72.8 % |
+
+- **Survivorship matters most over long windows:** for large-cap regular plans the share beating the index fund drops from 59 % to 42 % over 10 years once the 30 % of funds that closed are counted. Of all closed fund-windows, 51-60 % were behind the benchmark at their last NAV (`closed_behind_at_exit`).
+- **Mid caps are the weak spot:** about a third of mid-cap funds beat the Midcap 150 index fund over 3-5 years (median gap −1.0 point a year, direct). Value and Dividend Yield funds did best (70-77 % over 3-5 years against the Nifty 500 fund).
+- **The latest window flatters active funds:** the Nifty 50 index fund returned 0.6 % in the year to Nov 2026 against 1.8 % for the Nifty 100 fund and 2.7 % for the Nifty 500 fund, so 94 % of large-cap direct plans beat it over that year. The rolling average is the steadier number.
+- **Large Cap through time** (3-year windows): the share beating swung from ~90 % (windows starting 2013-14) to under 20 % (starting 2016-18) and back above 80 % (starting 2022-23).
+- **Robustness — Nifty 100 instead of Nifty 50** (windows from Oct 2019, notebook 01 §5): direct plans 58.6 / 63.5 / 56.2 % beating over 1 / 3 / 5 years (vs 58.0 / 66.0 / 60.7 % against the Nifty 50 fund); regular plans 54.3 / 57.8 / 51.1 % (vs 46.9 / 51.9 / 44.4 %; the Nifty 100 fund's regular plan costs more). The choice moves the share by a few points, not the conclusion.
+- **Why this is more favourable to active funds than SPIVA India** (to explain in P12): the benchmark is an index fund (fee and tracking error) rather than the index's total return; SPIVA's large-cap benchmark is a broader index; outside Large Cap our history starts in Sep 2019.
+
+## Finding 2 — what the regular plan costs (Rs 10,000 a month, SIPs ending Nov 2026)
+| Active equity | Funds | Invested | Median gap | Middle half | Gap / direct value | Yearly return lost |
+|---|---|---|---|---|---|---|
+| 3 years | 415 | Rs 3.6 lakh | Rs 7,297 | Rs 5,684 – 8,868 | 1.8 % | 1.21 % |
+| 5 years | 321 | Rs 6.0 lakh | Rs 25,905 | Rs 19,822 – 32,125 | 3.0 % | 1.25 % |
+| **10 years** | 218 | Rs 12.0 lakh | **Rs 1.64 lakh** | Rs 1.26 – 2.07 lakh | 6.0 % | **1.15 %** |
+| since Jan 2013 (167 months) | 178 | Rs 16.7 lakh | **Rs 4.29 lakh** | Rs 3.41 – 5.53 lakh | 8.1 % | 1.07 % |
+
+- **The direct plan came out ahead in every single pair** (`share_direct_ahead` = 100 % in every row).
+- By category (10 years): Small Cap Rs 1.97 lakh, ELSS 1.82, Focused 1.72 … Large Cap 1.40, Flexi Cap 1.35. Other vehicles (10 years): hybrid Rs 0.98 lakh, equity FoFs 0.92, equity index funds 0.51, debt 0.45.
+- **One fund, month by month** (HDFC Flexi Cap since Jan 2013): Rs 477 behind after 1 year, Rs 23,295 after 5, Rs 1.18 lakh after 10, Rs 3.78 lakh after 167 months.
+- **Exclusions:** 12 pairs whose direct plan trails regular over their whole life (ABSL Government Securities Short Term −27 %/yr, HDFC Quarterly Interval −18 %, Kotak Quarterly Interval 7 −17 %, ING Large Cap Equity −9 %, Sundaram Small Cap −7.9 % over 2013-21, JM Liquid −5.5 %, Tata FIP A2 −5.1 %, Kotak Aggressive Hybrid −2.7 %, Franklin India Low Duration and Dynamic Accrual −1.3 % (wound up 2020: the plans' side pockets differed), Sahara Liquid Fixed Pricing −1.1 %, Tata FIP B2 −0.7 %) and 1 with no prices near its ends. Short-lived pairs (mostly 2013-14 HDFC FMPs) are not tested: under a year, 2-decimal NAVs make the drift noise.
+- **TER check (Apr 2023 – Mar 2026, 966 pairs):** NAV gap minus TER gap, median absolute difference — equity 0.004 points (485 pairs, correlation 0.989), hybrid 0.004, debt 0.002, commodity 0.006. One clear outlier: JM Mid Cap Fund (NAV gap 1.71 points, TER gap 0.44) — likely a TER row matched to the wrong scheme; review in P12.
+
+## TER vs returns (TER in the start month, CAGR over the next 1 year; Apr 2023 – Nov 2025 starts)
+| Plan | TER fifth | Avg TER | Return vs peer average | Avg peer percentile |
+|---|---|---|---|---|
+| direct | 1 (cheapest) | 0.46 % | +0.30 | 0.52 |
+| direct | 3 | 0.75 % | −0.21 | 0.51 |
+| direct | 5 (costliest) | 1.31 % | −0.48 | 0.46 |
+| regular | 1 (cheapest) | 1.63 % | −0.12 | 0.51 |
+| regular | 5 (costliest) | 2.37 % | −0.14 | 0.48 |
+
+- Direct plans: Spearman's rho −0.09 on average, negative in 68 % of 303 peer groups; within-group slope −1.47 % a year per extra point of TER. Regular plans: rho −0.03, slope −0.56. 3-year windows (8 start months): direct rho −0.04, regular +0.05.
+- **Reading:** paying more did not buy better returns; among direct plans the costliest two-fifths slightly lagged their peers. Short, overlapping record (one market regime): P8 tests significance.
+- Funds that closed mid-window are left out: 85 of 16,724 one-year and 82 of 3,778 three-year fund-windows.
+
+## Checks
+- **Python reference vs SQL on the full data:** 60 random rolling windows (1,619 fund-windows) — every CAGR, status and beat count equal to `rolling_cagr` + `share_beating` (CAGRs to 1e-12); 300 random pair-windows — both SIP values to 1e-15 and both XIRRs to 1e-7 against `twin_sip_gap`; 40 peer groups — Spearman's rho equal to `fundscope.metrics.findings.spearman` to 1e-12.
+- **Two builds of the same SIP agree:** `assert_regular_cost_matches_sip_returns` (pair windows vs P6's `mart_sip_returns`) passes on every build.
+- **Repeat builds:** two consecutive builds give the same rows; floating-point sums differ only in the last digits (values 1e-15 relative, rupee gaps under Rs 1e-7) because DuckDB adds in parallel.
+- **CI fixtures:** a closed Large Cap fund (105) stays in the denominator (1-month share 0.75 = mean of 1/2 and 1/1), the pair 101/102 matches `twin_sip_gap`, the TER check equals February's 1.6 − 0.7.

@@ -7,6 +7,12 @@ runs the real dbt project against them, and checks the warehouse. It needs dbt-d
 P6 adds a gold ETF with a 1:10 unit split and a one-day bad NAV, and a gold FoF with a
 growth class and a monthly-payout class of unknown option, so every returns rule runs.
 The returns models are then checked against the Python reference (fundscope.metrics).
+
+P7 adds a second Large Cap direct plan (105) that falls and is merged away in mid-February,
+so Finding 1 has a closed fund to keep in its denominator; the benchmark index fund (401)
+grows slower than 101, and the regular twin (102) slower than its direct plan, so every
+comparison has a clear winner. The findings marts are checked against
+fundscope.metrics.findings.
 """
 
 from __future__ import annotations
@@ -21,6 +27,7 @@ from fundscope import cli
 from fundscope import transform as tr
 from fundscope.cli import main
 from fundscope.config import PROJECT_ROOT, Settings
+from fundscope.metrics import findings as fd
 from fundscope.metrics import returns as rt
 from fundscope.metrics import xirr as xr
 
@@ -51,10 +58,11 @@ def write_fixtures(data: Path) -> None:
         select 101::bigint scheme_code, strftime(d, '%Y-%m-%d') date,
                10 + 0.01 * row_number() over (order by d) nav, null::varchar nav_raw
         from ({_days(WEEKDAYS)})
-        union all  -- regular twin: one bad NAV, and a doubling on 3 Mar (a large move)
+        union all  -- regular twin: one bad NAV, and a doubling on 3 Mar (a large move);
+                   -- it grows a little slower than 101 (higher TER: P7 Finding 2)
         select 102, strftime(d, '%Y-%m-%d'),
                case when d = date '2025-01-15' then null
-                    else (9.5 + 0.01 * row_number() over (order by d))
+                    else (9.5 + 0.009 * row_number() over (order by d))
                          * (case when d >= date '2025-03-03' then 2 else 1 end) end,
                case when d = date '2025-01-15' then '#N/A' end
         from ({_days(WEEKDAYS)})
@@ -64,9 +72,12 @@ def write_fixtures(data: Path) -> None:
         union all  -- closed-ended plan that matured at the end of January
         select 301, strftime(d, '%Y-%m-%d'), 10.0, null
         from ({_days(WEEKDAYS + " and d <= date '2025-01-31'")})
-        union all  -- Nifty 50 index fund: the Large Cap benchmark (P5)
-        select 401, strftime(d, '%Y-%m-%d'), 100 + 0.1 * row_number() over (order by d), null
+        union all  -- Nifty 50 index fund: the Large Cap benchmark (P5); 101 beats it (P7)
+        select 401, strftime(d, '%Y-%m-%d'), 100 + 0.08 * row_number() over (order by d), null
         from ({_days(WEEKDAYS)})
+        union all  -- P7: a second Large Cap direct plan that falls and is merged away mid-Feb
+        select 105, strftime(d, '%Y-%m-%d'), 20 - 0.02 * row_number() over (order by d), null
+        from ({_days(WEEKDAYS + " and d <= date '2025-02-14'")})
         union all  -- gold ETF (P6): 1:10 unit split on 10 Feb, a bad NAV (x1.5) on 12 Mar
         select 501, strftime(d, '%Y-%m-%d'),
                (80 + 0.05 * row_number() over (order by d))
@@ -89,6 +100,7 @@ def write_fixtures(data: Path) -> None:
         select * from (values
             (101::bigint, 'Axis Large Cap Fund - Direct Plan - Growth'),
             (102, 'Axis Large Cap Fund - Regular Plan - Growth'),
+            (105, 'Axis Bluechip Fund - Direct Plan - Growth'),
             (201, 'Axis Liquid Fund - Direct Plan - Growth'),
             (301, 'Axis FMP Series 1 - Growth'),
             (401, 'Axis Nifty 50 Index Fund - Direct Plan - Growth'),
@@ -176,6 +188,9 @@ def write_fixtures(data: Path) -> None:
             (102, 'Axis Large Cap Fund - Regular Plan - Growth', 'Axis Large Cap Fund',
              'Open', 'Equity Scheme - Large Cap Fund', 'sebi2017', 'Equity', 'Large Cap',
              'active', 'regular', '2025-01-01', '2025-03-31', 63),
+            (105, 'Axis Bluechip Fund - Direct Plan - Growth', 'Axis Bluechip Fund',
+             'Open', 'Equity Scheme - Large Cap Fund', 'sebi2017', 'Equity', 'Large Cap',
+             'active', 'direct', '2025-01-01', '2025-02-14', 33),
             (201, 'Axis Liquid Fund - Direct Plan - Growth', 'Axis Liquid Fund',
              'Open', 'Debt Scheme - Liquid Fund', 'sebi2017', 'Debt', 'Liquid',
              'active', 'direct', '2025-01-01', '2025-03-31', 90),
@@ -276,6 +291,16 @@ def built(tmp_path_factory):
         "sip_window_months": [1, 2],
         "return_sibling_min_days": 30,
         "return_market_min_funds": 2,
+        # P7: tiny peer groups, 1-2 month SIPs, and the one TER month (Feb 2025)
+        "findings_min_funds": 1,
+        "regular_cost_window_months": [1, 2],
+        "regular_cost_min_full_months": 1,
+        "regular_cost_min_check_days": 30,
+        "direct_plans_start": "2025-01-01",
+        "ter_check_from": "2025-01-01",
+        "ter_check_to": "2025-02-01",
+        "ter_window_months": [1],
+        "ter_min_peers": 1,
     }
     tr.run(s, target_path=tmp / "dbt_target", dbt_vars=dbt_vars)
     con = duckdb.connect(str(s.warehouse_path), read_only=True)
@@ -292,6 +317,7 @@ def test_dims_one_row_per_scheme_with_status(built):
     assert q(con, "select scheme_code, status from core.dim_scheme order by 1") == [
         (101, "live"),
         (102, "live"),
+        (105, "closed"),
         (201, "live"),
         (301, "closed"),
         (401, "live"),
@@ -301,11 +327,11 @@ def test_dims_one_row_per_scheme_with_status(built):
         (999, "no_nav"),
     ]
     assert q(con, "select amc_name, n_schemes, n_live_schemes from core.dim_amc") == [
-        ("Axis Mutual Fund", 9, 7),
+        ("Axis Mutual Fund", 10, 7),
     ]
     # every canonical category in the seed, with its scheme count
     assert q(con, "select n_schemes from core.dim_category where category = 'Large Cap'") == [
-        (3,),
+        (4,),
     ]
 
 
@@ -383,8 +409,9 @@ def test_row_counts_cover_every_layer(built):
     s, *_ = built
     counts = {model: n for _, model, n, _ in tr.row_counts(s.warehouse_path)}
     assert counts["nav_archive.nav"] == counts["stg_nav"] == counts["fact_nav_daily"] + 1
-    assert counts["dim_scheme"] == counts["interim.scheme_meta"] == 9
-    assert counts["int_twin_pairs"] == 1 and counts["int_benchmark_map"] == 2
+    assert counts["dim_scheme"] == counts["interim.scheme_meta"] == 10
+    assert counts["int_twin_pairs"] == 1 and counts["int_benchmark_map"] == 3
+    assert counts["mart_regular_cost"] == 3 and counts["mart_headlines"] >= 1
 
 
 def test_twins_pair_direct_with_regular_on_nav_evidence(built):
@@ -432,6 +459,7 @@ def test_benchmark_map_uses_the_category_index_fund(built):
     ) == [
         (101, "Nifty 50", 401, "category"),
         (102, "Nifty 50", 401, "category"),
+        (105, "Nifty 50", 401, "category"),
     ]
 
 
@@ -441,6 +469,7 @@ def test_closure_types_and_match_rates(built):
     assert dict(q(con, sql)) == {
         101: "live",
         102: "live",
+        105: "merged_or_wound_up",
         201: "live",
         301: "matured",
         401: "live",
@@ -452,8 +481,8 @@ def test_closure_types_and_match_rates(built):
     rates = {m: (a, b) for _, m, a, b in q(con, "select * from audit.audit_match_rates")}
     assert {m: (a, b) for _, m, a, b in tr.match_rates(built[0].warehouse_path)} == rates
     assert rates["direct plans, live (non-ETF)"] == (1, 3)
-    assert rates["active equity share classes with a benchmark"] == (2, 2)
-    assert rates["growth-like share classes whose returns are a total return"] == (7, 8)
+    assert rates["active equity share classes with a benchmark"] == (3, 3)
+    assert rates["growth-like share classes whose returns are a total return"] == (8, 9)
 
 
 # ---------- P6: returns ----------
@@ -506,7 +535,7 @@ def test_returns_screen_split_spike_and_outlier(built):
     assert q(
         con,
         "select max(abs(adj_nav / nav - 1)) from returns.fact_return_daily "
-        "where scheme_code in (101, 201, 401, 503, 504)",
+        "where scheme_code in (101, 105, 201, 401, 503, 504)",
     )[0][0] == pytest.approx(0, abs=1e-12)
     assert q(con, "select count(*) from audit.qa_return_anomalies") == [(3,)]
 
@@ -592,6 +621,156 @@ def test_sip_returns_match_the_python_reference(built):
         assert units == pytest.approx(want.units, rel=1e-12)
         assert value == pytest.approx(want.value, rel=1e-12)
         assert rate == pytest.approx(want.xirr, abs=1e-9)
+
+
+# ---------- P7: findings ----------
+
+
+def test_active_vs_passive_keeps_the_closed_fund_in_the_denominator(built):
+    _, con, *_ = built
+    rows = q(
+        con,
+        "select scheme_code, window_months, start_month::varchar, status, beat, behind_at_exit "
+        "from findings.fact_active_vs_passive order by 2, 3, 1",
+    )
+    # direct plans only: the regular plan (102) has no regular index class to compare with
+    assert rows == [
+        (101, 1, "2025-01-01", "survived", True, None),
+        (105, 1, "2025-01-01", "closed", False, True),  # fell, then merged away on 14 Feb
+        (101, 1, "2025-02-01", "survived", True, None),  # 105 had no fresh February price
+        (101, 2, "2025-01-01", "survived", True, None),
+        (105, 2, "2025-01-01", "closed", False, True),
+    ]
+    # the same scorecards from the Python reference
+    bench = {m: rt.rolling_cagr(_adj_navs(con, 401), m)["cagr"] for m in (1, 2)}
+    shares = {}
+    for months in (1, 2):
+        for start in bench[months].index:
+            cagrs = []
+            for code in (101, 105):
+                alive = rt.month_end_prices(_adj_navs(con, code))
+                if start in alive.index and alive.loc[start, "fresh"]:
+                    roll = rt.rolling_cagr(_adj_navs(con, code), months)["cagr"]
+                    cagrs.append(roll.get(start))
+            card = fd.share_beating(cagrs, bench[months][start])
+            shares.setdefault(months, []).append(card)
+    got = {
+        (r[0], r[1]): r[2:]
+        for r in q(
+            con,
+            "select peer_group, window_months, n_windows, share_beating, "
+            "share_beating_survivors_only, survival_rate, latest_share_beating "
+            "from findings.mart_active_vs_passive where plan = 'direct'",
+        )
+    }
+    for months, cards in shares.items():
+        want = (
+            len(cards),
+            pytest.approx(sum(c.share_beating for c in cards) / len(cards)),
+            pytest.approx(sum(c.share_beating_survivors_only for c in cards) / len(cards)),
+            pytest.approx(sum(c.survival_rate for c in cards) / len(cards)),
+            pytest.approx(cards[-1].share_beating),
+        )
+        assert got[("Large Cap", months)] == want
+        assert got[("All covered equity", months)] == want
+    assert got[("Large Cap", 1)][1] == pytest.approx((1 / 2 + 1 / 1) / 2)
+    # the closed fund's return to its last NAV, beside the benchmark's over the same days
+    fund_ret, bench_ret, exit_date = q(
+        con,
+        "select fund_return_to_exit, benchmark_return_to_exit, exit_date::varchar "
+        "from findings.fact_active_vs_passive where scheme_code = 105 and window_months = 1",
+    )[0]
+    f, b = _adj_navs(con, 105), _adj_navs(con, 401)
+    assert exit_date == "2025-02-14"
+    assert fund_ret == pytest.approx(f["2025-02-14"] / f["2025-01-31"] - 1)
+    assert bench_ret == pytest.approx(b["2025-02-14"] / b["2025-01-31"] - 1)
+
+
+def test_regular_cost_matches_the_python_reference(built):
+    import pandas as pd
+
+    _, con, *_ = built
+    pair = q(
+        con,
+        "select direct_code, regular_code, is_included, life_drift, ter_gap_v1, nav_gap_v1 "
+        "from findings.dim_regular_cost_pair",
+    )
+    assert len(pair) == 1
+    direct, regular, included, drift, ter_gap, nav_gap = pair[0]
+    assert (direct, regular, included) == (101, 102, True)
+    assert drift > 0  # the direct plan grew faster over the shared life
+    assert ter_gap == pytest.approx(1.6 - 0.7)  # February's Regular and Direct TERs
+    d, r = rt.month_end_prices(_adj_navs(con, 101)), rt.month_end_prices(_adj_navs(con, 102))
+    jan, feb = pd.Timestamp("2025-01-01"), pd.Timestamp("2025-02-01")
+    days = (d.loc[feb, "price_date"] - d.loc[jan, "price_date"]).days
+    log_gap = math.log(d.loc[feb, "price"] / d.loc[jan, "price"]) - math.log(
+        r.loc[feb, "price"] / r.loc[jan, "price"]
+    )
+    assert nav_gap == pytest.approx(100 * log_gap * 365 / days)
+
+    rows = q(
+        con,
+        "select window_months, is_full, end_month, instalments, invested, value_direct, "
+        "value_regular, gap_rupees, xirr_direct, xirr_regular "
+        "from findings.mart_regular_cost order by is_full, window_months",
+    )
+    assert [(r[0], r[1]) for r in rows] == [(1, False), (2, False), (3, True)]
+    for months, _full, end_month, n, invested, vd, vr, gap, xd, xreg in rows:
+        first = pd.Timestamp(end_month) - pd.DateOffset(months=months - 1)
+        want = fd.twin_sip_gap(
+            _adj_navs(con, 101),
+            _adj_navs(con, 102),
+            first,
+            months,
+            value_date=pd.Timestamp(end_month) + pd.offsets.MonthEnd(0),
+        )
+        assert n == months and invested == pytest.approx(10_000 * months)
+        assert vd == pytest.approx(want.direct.value, rel=1e-12)
+        assert vr == pytest.approx(want.regular.value, rel=1e-12)
+        assert gap == pytest.approx(want.gap_rupees, rel=1e-9) and gap > 0
+        assert xd == pytest.approx(want.direct.xirr, abs=1e-9)
+        assert xreg == pytest.approx(want.regular.xirr, abs=1e-9)
+    # the summary: one Large Cap pair, the full run labelled since_2013 (fixture start)
+    windows = dict(
+        q(
+            con,
+            "select sip_window, n_pairs from findings.mart_regular_cost_by_category "
+            "where effective_category = 'Large Cap'",
+        )
+    )
+    assert windows == {"1": 1, "2": 1, "since_2013": 1}
+
+
+def test_ter_vs_returns_ranks_within_peer_groups(built):
+    _, con, *_ = built
+    rows = q(
+        con,
+        "select scheme_code, plan, start_month::varchar, ter_total, ter_quintile, rel_cagr, cagr "
+        "from findings.fact_ter_vs_returns order by 1",
+    )
+    assert [r[:5] for r in rows] == [
+        (101, "direct", "2025-02-01", pytest.approx(0.7), 1),
+        (102, "regular", "2025-02-01", pytest.approx(1.6), 1),
+    ]
+    for code, *_rest, rel, cagr in rows:
+        assert rel == 0  # alone in its peer group
+        want = rt.rolling_cagr(_adj_navs(con, code), 1).loc["2025-02-01", "cagr"]
+        assert cagr == pytest.approx(want, rel=1e-9)
+
+
+def test_headlines_are_printed_from_the_mart(built):
+    s, *_ = built
+    keys = {row[1] for row in tr.headlines(s.warehouse_path)}
+    # fixture data: three months, so only the full-run SIP and the TER check have inputs
+    assert keys == {"f2_equity_since_2013_gap_rupees", "f2_ter_check"}
+
+
+def test_headline_values_read_like_prose():
+    assert tr.format_value(0.415, "share") == "41.5 %"
+    assert tr.format_value(163_695, "rupees") == "Rs 1.64 lakh"
+    assert tr.format_value(9_500, "rupees") == "Rs 9,500"
+    assert tr.format_value(0.0115, "rate") == "+1.15 % a year"
+    assert tr.format_value(0.004, "points") == "0.004 points"
 
 
 # ---------- runs last: it closes the shared connection ----------

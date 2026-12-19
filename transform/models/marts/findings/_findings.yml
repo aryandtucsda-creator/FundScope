@@ -1,0 +1,129 @@
+version: 2
+
+models:
+  - name: fact_active_vs_passive
+    description: >
+      Finding 1 at fund level: one row per open-ended active equity fund x plan x window x
+      start month, the fund's CAGR beside its category index fund's (same plan), and its
+      status at the end of the window (survived / closed / gap). See the model's header.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [fund_key, amc_name, plan, window_months, start_month]
+      - expression_is_true:
+          arguments:
+            expression: "not beat or (status = 'survived' and fund_cagr > benchmark_cagr)"
+      - expression_is_true:
+          arguments:
+            expression: "(status = 'survived') = (fund_cagr is not null)"
+      - expression_is_true:
+          arguments:
+            expression: "status <> 'closed' or exit_date is not null"
+    columns:
+      - name: status
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [survived, closed, gap]
+      - name: benchmark_cagr
+        data_tests: [not_null]
+      - name: plan
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [direct, regular]
+
+  - name: mart_active_vs_passive
+    description: >
+      Finding 1 summary: share of active funds beating their category's index fund per plan
+      x peer group x window, survivorship-corrected (headline) and survivors-only, with the
+      survival rate and the latest window.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [plan, peer_group, window_months]
+      - expression_is_true:
+          arguments:
+            expression: "share_beating between 0 and 1 and share_beating <= share_beating_survivors_only + 1e-12"
+
+  - name: dim_regular_cost_pair
+    description: >
+      Finding 2 pairs: NAV-confirmed direct-regular twins whose returns are a total return,
+      with the whole-life direct-minus-regular drift (pairs where direct trails are
+      excluded) and the TER check (NAV gap vs TER gap, Apr 2023 - Mar 2026).
+    columns:
+      - name: direct_code
+        data_tests: [unique, not_null]
+      - name: regular_code
+        data_tests: [unique, not_null]
+      - name: excluded_reason
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [direct_trails_regular, no_price_at_ends]
+
+  - name: fact_regular_cost_cashflows
+    description: The same monthly SIP in both plans of each included twin pair, per window. Input to mart_regular_cost.
+    columns:
+      - name: leg
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [direct, regular]
+      - name: flow_type
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [buy, value]
+
+  - name: mart_regular_cost
+    description: >
+      Finding 2 at pair level: the same SIP in the direct and the regular plan of one fund -
+      invested, both values, the rupee gap and both XIRRs - per window (dbt Python model).
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [direct_code, window_months, is_full]
+      - expression_is_true:
+          arguments:
+            expression: "abs(invested - instalments * {{ var('sip_amount') }}) < 0.01 and value_direct > 0 and value_regular > 0 and xirr_direct is not null and xirr_regular is not null"
+
+  - name: mart_regular_cost_by_category
+    description: Finding 2 summary - median rupee gap, gap share and XIRR gap by asset class, vehicle, category and SIP window, for SIPs that run to the last month.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [asset_class, vehicle, effective_category, sip_window]
+    columns:
+      - name: sip_window
+        data_tests: [not_null]
+
+  - name: fact_ter_vs_returns
+    description: TER in the start month vs the CAGR over the next 1 or 3 years, per active equity fund and plan, ranked within peer groups (plan x category x start month).
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [fund_key, amc_name, plan, start_month, window_months]
+    columns:
+      - name: ter_quintile
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5]
+
+  - name: mart_ter_vs_returns
+    description: TER vs returns summary per plan x window x TER quintile, with Spearman's rho and the pooled slope of return on TER.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [plan, window_months, ter_quintile]
+
+  - name: mart_headlines
+    description: The headline number of each finding, one row each - printed by `fundscope build` and read by the site's home page (P10).
+    columns:
+      - name: key
+        data_tests: [unique, not_null]
+      - name: value
+        data_tests: [not_null]
